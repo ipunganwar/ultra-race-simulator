@@ -197,6 +197,55 @@ Ada empat model stop yang diuji (`pnpm calibrate … --stop-models`). Tiap model
 - Error D (−20 s/d −28%) tidak bisa diprediksi dari tiga ride lain, dengan model mana pun. D cuma satu titik, jadi belum ketahuan apakah ini efek tanjakan, panas, atau memang hari itu.
 - Satu perubahan kecil: batas `stopMinPer100Km` dinaikkan dari 240 ke 600, karena rate D yang terukur (253) sebelumnya tidak bisa diisi di form.
 
+### Preset pemula (`beginnerPreset`)
+
+Ada tiga pilihan untuk pemula (`packages/engine/src/presets.ts`): level (santai / sedang / kencang), gaya istirahat (tidur-malam / gas-terus / sering-berhenti), dan opsional berat badan. Pilihan itu diubah jadi setting planner lengkap yang sudah divalidasi zod, plus `meta.confidence`. Isinya `"dikalibrasi"` hanya untuk sedang + tidur-malam; kombinasi lain `"perkiraan kasar"`.
+
+**Data PBP 2023:**
+- **Sumber:** spreadsheet resmi "Palmarès Paris-Brest-Paris Randonneur 2023" dari Audax Club Parisien, diunduh sekali (diakses 2026-11-23).
+  - Situs ACP tidak punya syarat pakai yang melarang, dan robots.txt-nya cuma menutup `/wp-admin/`.
+  - pbpresults.com **tidak** dipakai: itu salinan tidak resmi, dan robots.txt-nya memblokir crawler AI.
+- **Penyimpanan:** file mentahnya cuma ada di `data/private/`. Di repo hanya ada rasio agregat, tanpa data per rider.
+- **Filter:** `VE` (sepeda solo), homologated.
+- **Grup start:** disimpulkan dari huruf plat, karena waktu tiap huruf tidak pernah lewat batasnya:
+  - A–E: 80 jam;
+  - F–U: 90 jam;
+  - W–Z dan `+`: 84 jam;
+  - V (1 rider): dibuang.
+
+| Grup | N homologated / start | P25 | P50 | P75 | P25/P50 | P75/P50 |
+|---|---|---|---|---|---|---|
+| 80 jam | 1042 / 1248 | 60,3 j | 69,5 j | 74,0 j | 0,868 | 1,065 |
+| 84 jam | 667 / 871 | 70,3 j | 78,1 j | 80,8 j | 0,901 | 1,035 |
+| **90 jam** (dipakai) | **3033 / 4176** | 80,5 j | 86,3 j | 88,0 j | **0,932** | **1,020** |
+
+Ekor lambat grup 90 jam terpotong batas waktu: 27% yang start tidak homologated. Jadi P75/P50 = 1,020 terlalu kecil untuk "santai", dan harus dibaca sebagai batas bawah.
+
+**Cara skala level:**
+- Flat speed dikali k, dan stop per 100 km dibagi k.
+- k dicari dengan bisection (`scripts/presets-fit.ts`) di ride B, 581 km, dengan start asli dan tidur-malam. Targetnya: elapsed ÷ elapsed(sedang) = rasio PBP.
+- Hasilnya k santai = 0,977 dan k kencang = 1,090.
+
+**Gaya istirahat:**
+- **tidur-malam:** mode `clock` (default hasil kalibrasi).
+- **gas-terus:** jendela malam dimatikan (min riding 48 j). Rider cuma tidur kalau aturan safety melek 30 j kena, selama 180 mnt dengan durasi tetap.
+  - Dasarnya: ride D melek ±22 j tanpa tidur, dan ride C gas terus di malam kedua.
+  - 180 mnt itu **placeholder**, karena tidak ada data tidur singkat.
+- **sering-berhenti:** stop 253 mnt/100 km, yaitu stop non-tidur terukur di ride D, bukan 130.
+
+**Finish di ride B (581 km, aktual 57j41)**, base scenario. Angka dari `presets-fit.ts`:
+
+| Level | tidur-malam | gas-terus | sering-berhenti |
+|---|---|---|---|
+| santai (24→23,4 km/h) | 53,3 j | 45,3 j | 65,4 j |
+| sedang (24 km/h) | 52,2 j | 44,1 j | 63,9 j |
+| kencang (26,2 km/h) | 48,6 j | 40,1 j | 59,1 j |
+
+Catatan:
+- Sedang/tidur-malam di ride ini −9,6% dari aktual. Ini in-sample, karena ride B ikut dalam kalibrasi.
+- Jarak santai vs sedang cuma +2%, karena ekor lambat PBP terpotong batas waktu.
+- Gas-terus jauh lebih cepat karena tidurnya cuma 1 × 3 jam. Angka itu bergantung pada placeholder 180 mnt.
+
 **Batasan, harus dibaca:**
 - Empat ride itu masih bukti yang lemah.
 - D (hilly, banyak stop: 184 mnt/100 km) jauh dari tiga ride lain. Akibatnya stop D di-underestimate (elapsed −21%) dan A di-overestimate saat D ikut fit. Model stop masih "rata-rata per km", belum tergantung medan atau jenis event.
