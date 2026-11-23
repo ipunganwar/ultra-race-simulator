@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useMemo, useState, type ChangeEvent, type ReactNode } from "react";
 import { PlannerSettingsSchema, fmtCsvIssue, hostTimeZone, type CsvImportResult, type PlannerSettings } from "@urs/engine";
 import type { WaypointCheckpoint } from "./sim.worker";
 
@@ -31,13 +31,15 @@ const usesClock = (d: Draft): boolean => d.sleepMode === "clock";
 const intervalRuleOn = (d: Draft): boolean => usesInterval(d) || (usesClock(d) && d.startLocal === "");
 const SLEEP_MODES: readonly SleepMode[] = ["interval", "planned", "both", "clock", "none"];
 
-const RIDER_FIELDS: Field[] = [
+const RIDER_BASIC_FIELDS: Field[] = [
   { key: "riderMassKg", label: "Massa rider (kg)", step: 0.5, hint: "kamu: 82" },
   { key: "bikeGearMassKg", label: "Sepeda (kg)", step: 0.5, hint: "kamu: ~11" },
   { key: "luggageKg", label: "Bawaan: tas, air, makanan (kg)", step: 0.5, hint: "placeholder 0, belum diketahui" },
   { key: "flatSpeedKmh", label: "Speed datar di awal (km/h)", step: 0.5, hint: "kalibrasi: 24", show: (d) => d.pacingMode === "speed" },
   { key: "ftpW", label: "FTP (W)", step: 1, show: (d) => d.pacingMode === "power" },
   { key: "targetPctFtp", label: "Target % FTP", step: 1, hint: "placeholder", show: (d) => d.pacingMode === "power" },
+];
+const RIDER_ADVANCED_FIELDS: Field[] = [
   { key: "cdA", label: "CdA (m²)", step: 0.005, hint: "typical 0.25–0.33" },
   { key: "crr", label: "Crr", step: 0.0005, hint: "typical 0.004–0.005" },
   { key: "fatigueDecayPctPerHour", label: "Fatigue (%/jam riding)", step: 0.1, hint: "kalibrasi: 1.8" },
@@ -46,7 +48,7 @@ const RIDER_FIELDS: Field[] = [
   { key: "gradeThresholdPct", label: "Mulai tanjakan/turunan (± %)", step: 0.5, hint: "kalibrasi: 1" },
   { key: "maxSpeedKmh", label: "Max speed (km/h)", step: 1, hint: "kalibrasi: 30 (ngerem di turunan)" },
 ];
-const STOP_FIELDS: Field[] = [
+const STOP_ADVANCED_FIELDS: Field[] = [
   { key: "stopMinPer100Km", label: "Stop pendek (menit/100 km)", step: 1, hint: "kalibrasi: 130; stop checkpoint ikut dihitung" },
   { key: "sleepAfterRidingHours", label: "Tidur tiap (jam riding)", step: 1, hint: "kalibrasi: 11", show: intervalRuleOn },
   { key: "sleepDurationMin", label: "Durasi tidur interval (menit)", step: 5, hint: "kalibrasi: 465; mode jam: dipakai kalau jam bangun kosong", show: (d) => intervalRuleOn(d) || (usesClock(d) && d.clockWake === "") },
@@ -62,7 +64,7 @@ const NIGHT_FIELDS: Field[] = [
   { key: "nightPowerPct", label: "Power malam (% normal)", step: 1, hint: "kalibrasi: 89" },
   { key: "nightMaxSpeedKmh", label: "Max speed malam (km/h)", step: 1, hint: "placeholder" },
 ];
-const ALL_FIELDS = [...RIDER_FIELDS, ...STOP_FIELDS, ...NIGHT_FIELDS];
+const ALL_FIELDS = [...RIDER_BASIC_FIELDS, ...RIDER_ADVANCED_FIELDS, ...STOP_ADVANCED_FIELDS, ...NIGHT_FIELDS];
 
 interface CpDraft {
   id: string;
@@ -160,6 +162,8 @@ interface Props {
   onImportCsv: (text: string) => Promise<CsvImportResult>;
   /** Label of the route this plan belongs to, or null when no route is open. */
   routeName: string | null;
+  /** Export/import controls rendered inside the closed-by-default Lanjutan panel. */
+  advancedExtra?: ReactNode;
 }
 
 const ZONES: string[] = (() => {
@@ -170,7 +174,7 @@ const ZONES: string[] = (() => {
   }
 })();
 
-export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippedWaypoints, onImportCsv, routeName }: Props) {
+export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippedWaypoints, onImportCsv, routeName, advancedExtra }: Props) {
   const [csvMsg, setCsvMsg] = useState<{ ok?: string; errors?: string[]; warnings?: string[] } | null>(null);
   const hostTz = useMemo(hostTimeZone, []);
   const [draft, setDraft] = useState<Draft>(() => toDraft(value));
@@ -267,7 +271,7 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
               <option value="power">Power (FTP × %)</option>
             </select>
           </label>
-          {RIDER_FIELDS.map(numField)}
+          {RIDER_BASIC_FIELDS.map(numField)}
         </div>
       </fieldset>
 
@@ -338,7 +342,6 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
               </label>
             </>
           )}
-          {STOP_FIELDS.map(numField)}
         </div>
         {usesClock(draft) && !draft.startLocal && (
           <p className="hint" data-testid="clock-needs-start">
@@ -372,16 +375,25 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
         )}
       </fieldset>
 
-      <fieldset className="settings" aria-label="Malam">
-        <legend>Riding malam</legend>
+      <details className="settings" data-testid="advanced-settings">
+        <summary>Lanjutan</summary>
+        <p className="hint">Nilai di sini tetap dipakai meskipun panel ditutup. Untuk kalibrasi CdA, fatigue, stop, dan riding malam.</p>
         <div className="grid">
-          <label className="inline">
-            <input type="checkbox" name="nightEnabled" checked={draft.nightEnabled} onChange={(e) => update({ ...draft, nightEnabled: e.target.checked })} />
-            Hitung efek malam (butuh waktu start)
-          </label>
-          {draft.nightEnabled && NIGHT_FIELDS.map(numField)}
+          {RIDER_ADVANCED_FIELDS.map(numField)}
+          {STOP_ADVANCED_FIELDS.map(numField)}
         </div>
-      </fieldset>
+        <fieldset className="settings" aria-label="Malam">
+          <legend>Riding malam</legend>
+          <div className="grid">
+            <label className="inline">
+              <input type="checkbox" name="nightEnabled" checked={draft.nightEnabled} onChange={(e) => update({ ...draft, nightEnabled: e.target.checked })} />
+              Hitung efek malam (butuh waktu start)
+            </label>
+            {draft.nightEnabled && NIGHT_FIELDS.map(numField)}
+          </div>
+        </fieldset>
+        {advancedExtra}
+      </details>
 
       <fieldset className="settings" aria-label="Checkpoint">
         <legend>Checkpoint</legend>
@@ -389,7 +401,12 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
           {waypointCheckpoints.length > 0 && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                if (
+                  draft.checkpoints.length > 0 &&
+                  !window.confirm(`Ganti ${draft.checkpoints.length} checkpoint yang ada dengan ${waypointCheckpoints.length} dari waypoint?`)
+                )
+                  return;
                 update({
                   ...draft,
                   checkpoints: waypointCheckpoints.map((w) => ({
@@ -402,8 +419,8 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
                     cutoffElapsedH: "",
                     cutoffLocal: "",
                   })),
-                })
-              }
+                });
+              }}
             >
               Ambil dari waypoint GPX/FIT ({waypointCheckpoints.length})
             </button>

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  StrategySchema,
   defaultRoutePlan,
   mergeSettings,
   planHasContent,
@@ -8,6 +9,9 @@ import {
   type PlannerSettings,
   type RoutePlan,
 } from "@urs/engine";
+
+/** Scenario spread shown in the hero — same defaults StrategySchema applies when planner omits them. */
+const SCENARIO_SPREAD = StrategySchema.parse({});
 import { ArrivalTable } from "./ArrivalTable";
 import { CheckpointResults } from "./CheckpointResults";
 import { RouteList } from "./RouteList";
@@ -41,6 +45,7 @@ const RouteMap = lazy(() => import("./RouteMap").then((m) => ({ default: m.Route
 const ElevationChart = lazy(() => import("./ElevationChart").then((m) => ({ default: m.ElevationChart })));
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_SETTINGS_BYTES = 256 * 1024;
 
 // Engine strings that change the sleep/night model (packages/engine simulate.ts). Shown as callouts, not buried in <details>.
 const START_WARNING_NIGHT = "Waktu start belum diisi: efek riding malam tidak dihitung.";
@@ -200,8 +205,14 @@ export function App() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (file.size > MAX_SETTINGS_BYTES) {
+      setError("File settings terlalu besar (maks 256 KB).");
+      return;
+    }
     try {
-      onValidChange(importSettingsJson(await file.text()));
+      const next = importSettingsJson(await file.text());
+      if (!window.confirm("Ganti semua settings sekarang dengan isi file ini?")) return;
+      onValidChange(next);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -232,17 +243,19 @@ export function App() {
         onImportCsv={(text) => getSim().importCsv(route ? { id: route.meta.id, bytes: route.bytes } : null, text)}
         waypointCheckpoints={out?.waypointCheckpoints ?? []}
         skippedWaypoints={out?.skippedWaypoints ?? []}
+        advancedExtra={
+          <div className="row">
+            <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
+              Export settings (JSON)
+            </button>
+            <label className="button">
+              Import settings
+              <input data-testid="settings-import" type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
+            </label>
+            <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
+          </div>
+        }
       />
-      <div className="row">
-        <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
-          Export settings (JSON)
-        </button>
-        <label className="button">
-          Import settings
-          <input type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
-        </label>
-        <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
-      </div>
     </>
   );
 
@@ -316,7 +329,7 @@ export function App() {
 
       {route ? (
         <div className={out ? "workspace has-result" : "workspace"}>
-          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted)}</div>}
+          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted, SCENARIO_SPREAD.scenarioPowerPct, SCENARIO_SPREAD.scenarioStopPct)}</div>}
           <div className="settings-col">{settingsBlock}</div>
           {out && (
             <div className="hasil-rest">
@@ -348,7 +361,14 @@ export function App() {
   );
 }
 
-function resultHero(out: RunOutput, routeName: string | undefined, tz: string, promoted: string[]) {
+function resultHero(
+  out: RunOutput,
+  routeName: string | undefined,
+  tz: string,
+  promoted: string[],
+  scenarioPowerPct: number,
+  scenarioStopPct: number,
+) {
   const base = out.scenarios.base;
   const opt = out.scenarios.optimistic;
   const cons = out.scenarios.conservative;
@@ -364,7 +384,7 @@ function resultHero(out: RunOutput, routeName: string | undefined, tz: string, p
         Rentang {fmtDuration(opt.totalTimeS)} (optimistis) – {fmtDuration(cons.totalTimeS)} (konservatif)
       </p>
       <p className="hint">
-        Optimistis dan konservatif menggeser daya (±5%) dan waktu berhenti/tidur (±25%) dari skenario dasar. Ini bukan selang kepercayaan.
+        {`Optimistis dan konservatif menggeser daya (±${scenarioPowerPct}%) dan waktu berhenti/tidur (±${scenarioStopPct}%) dari skenario dasar. Ini bukan selang kepercayaan.`}
       </p>
       {out.sunAtStart && (
         <p className="hint" data-testid="sun-at-start">

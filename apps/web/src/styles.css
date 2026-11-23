@@ -61,3 +61,14 @@ details.routes tr.current td { font-weight: 600; }
   .hasil-rest { grid-area: rest; }
   .settings-col { grid-area: settings; }
 }
+
+details.settings {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+}
+details.settings > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
