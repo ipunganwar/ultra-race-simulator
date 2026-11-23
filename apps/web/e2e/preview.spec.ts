@@ -121,7 +121,7 @@ test("Atur sendiri speed: climb estimate prefilled but not sent, bounds follow f
   const errors = watchErrors(page);
   await openRoute(page);
   const panel = page.getByTestId("beginner-panel");
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
   const flat = panel.getByLabel("Speed datar saat masih segar (km/j)");
   const climb = panel.getByLabel("Speed di tanjakan (km/j)");
   const bounds = page.getByTestId("beginner-climb-bounds");
@@ -164,7 +164,7 @@ test("Atur sendiri speed: climb estimate prefilled but not sent, bounds follow f
   await expect(flat).toHaveAttribute("aria-describedby", new RegExp((await flatErr.getAttribute("id")) ?? "missing"));
   await expect(page.getByTestId("preview-stale")).toHaveText(/Perbaiki isian untuk memperbarui hasil/);
   await expect(page.locator(".hero.stale")).toHaveCount(1);
-  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByTestId("total-base")).toHaveText(/\d/); // last valid numbers stay
 
   // Valid flat again; an edited climb is sent; a climb outside the engine schema shows its message.
@@ -172,10 +172,35 @@ test("Atur sendiri speed: climb estimate prefilled but not sent, bounds follow f
   await expect(flatErr).toHaveCount(0);
   await expect(page.getByTestId("preview-stale")).toHaveCount(0);
   await expect(climb).toBeEnabled();
+  // Out of the live bounds (even outside the 3–30 schema): one message naming the bounds, in id-ID format.
+  const liveBounds = ((await bounds.textContent()) ?? "").match(/(\d+(?:,\d)?)–(\d+(?:,\d)?)/)?.[0] ?? "missing";
   await climb.fill("40");
   await expect(climb).toHaveAttribute("data-dirty", "true");
-  await expect(page.getByTestId("beginner-climb-error")).toContainText("30");
-  await expect(apply).toBeDisabled();
+  const climbErr = page.getByTestId("beginner-climb-error");
+  await expect(climbErr).toHaveText(`Di luar rentang masuk akal (${liveBounds} km/j).`);
+  await expect(climb).toHaveAttribute("aria-describedby", new RegExp((await climbErr.getAttribute("id")) ?? "missing"));
+  await climb.fill("3.5"); // inside the schema, below the live minimum: same message
+  await expect(climbErr).toHaveText(`Di luar rentang masuk akal (${liveBounds} km/j).`);
+  await climb.fill("40");
+  await expect(apply).toHaveAttribute("aria-disabled", "true");
+  // Click while invalid (two fields invalid): settings unchanged, ONE line naming the first field in DOM order, focus moves there.
+  await flat.fill("60");
+  const statusBefore = (await page.getByTestId("beginner-status").textContent()) ?? "";
+  const storedBefore = await storedApplied(page);
+  await apply.click({ force: true }); // real mouse click on the aria-disabled (still focusable) button
+  const why = page.getByTestId("beginner-apply-reason");
+  await expect(why).toHaveText("Perbaiki speed datar dulu.");
+  await expect(why).toHaveCount(1);
+  await expect(flat).toBeFocused();
+  await expect(apply).toHaveAttribute("aria-describedby", (await why.getAttribute("id")) ?? "missing");
+  await expect(page.getByTestId("beginner-status")).toHaveText(statusBefore);
+  expect(await storedApplied(page)).toEqual(storedBefore);
+  await flat.fill("27");
+  await expect(climbErr).toHaveText(new RegExp("^Di luar rentang masuk akal \\(\\d"));
+  await apply.focus();
+  await page.keyboard.press("Enter");
+  await expect(why).toHaveText("Perbaiki speed tanjakan dulu.");
+  await expect(climb).toBeFocused();
   await climb.fill("10");
   await expect(page.getByTestId("beginner-climb-error")).toHaveCount(0);
   await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
@@ -197,10 +222,11 @@ test("Istirahat total: disabled without a route, converts to the stop rate with 
   const errors = watchErrors(page);
   await page.goto("/");
   const panel = page.getByTestId("beginner-panel");
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
   const total = panel.getByLabel("Istirahat total (jam)");
   await expect(total).toBeDisabled();
   await expect(page.getByTestId("beginner-rest-total")).toContainText("Buka rute dulu");
+  await expect(page.getByTestId("beginner-rest-route")).toHaveCount(0);
   // Its own item, not inside the sleep fieldset.
   await expect(page.getByTestId("beginner-sleep").getByLabel("Istirahat total (jam)")).toHaveCount(0);
 
@@ -208,6 +234,9 @@ test("Istirahat total: disabled without a route, converts to the stop rate with 
   await expect(page.getByTestId("result")).toContainText("60.0 km");
   await expect(total).toBeEnabled();
   await expect(total).toHaveValue(/^\d+(\.\d)?$/); // hours from the preset's stop rate
+  const routeHint = page.getByTestId("beginner-rest-route");
+  await expect(routeHint).toHaveText("Dihitung ulang dari jarak rute ini.");
+  await expect(total).toHaveAttribute("aria-describedby", new RegExp((await routeHint.getAttribute("id")) ?? "missing"));
 
   // 2 h over 60 km = 200 min / 100 km (engine helper), stored as the rate.
   await total.fill("2");
@@ -217,8 +246,12 @@ test("Istirahat total: disabled without a route, converts to the stop rate with 
 
   // Too many hours for this route: engine message, no crash.
   await total.fill("100");
-  await expect(page.getByTestId("beginner-rest-error")).not.toBeEmpty();
-  await expect(page.getByTestId("beginner-apply")).toBeDisabled();
+  const restErr = page.getByTestId("beginner-rest-error");
+  await expect(restErr).not.toBeEmpty();
+  // Error and the route hint are both linked.
+  await expect(total).toHaveAttribute("aria-describedby", new RegExp((await restErr.getAttribute("id")) ?? "missing"));
+  await expect(total).toHaveAttribute("aria-describedby", new RegExp((await routeHint.getAttribute("id")) ?? "missing"));
+  await expect(page.getByTestId("beginner-apply")).toHaveAttribute("aria-disabled", "true");
   await total.fill("2");
   await expect(page.getByTestId("beginner-rest-error")).toHaveCount(0);
 

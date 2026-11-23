@@ -25,6 +25,7 @@ test("beginner mode: 4 questions, engine confidence label, preset keeps the rout
   await expect(page.getByTestId("result")).toContainText("60.0 km");
   await expect(radio("Pemula")).toBeChecked();
   await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Mode Pemula");
   await expect(page.getByTestId("beginner-route")).toContainText("route-checkpoints");
   await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveCount(0);
 
@@ -45,11 +46,23 @@ test("beginner mode: 4 questions, engine confidence label, preset keeps the rout
   await mass.fill("10");
   await expect(page.getByTestId("beginner-mass-error")).toBeVisible();
   await expect(mass).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByTestId("beginner-apply")).toBeDisabled();
-  // Disabled apply says why, and the reason is linked to the button.
+  // Looks disabled but stays focusable (aria-disabled, not disabled); no reason line until it is clicked.
+  const applyBtn = page.getByTestId("beginner-apply");
+  await expect(applyBtn).toHaveAttribute("aria-disabled", "true");
+  await expect(applyBtn).not.toHaveAttribute("disabled", /.*/);
+  await applyBtn.focus();
+  await expect(applyBtn).toBeFocused();
   const why = page.getByTestId("beginner-apply-reason");
+  await expect(why).toHaveCount(0);
+  // Activate while invalid (keyboard): nothing applied, one reason line below the button (linked), focus on the field.
+  await page.keyboard.press("Enter");
   await expect(why).toHaveText("Perbaiki berat badan dulu.");
-  await expect(page.getByTestId("beginner-apply")).toHaveAttribute("aria-describedby", (await why.getAttribute("id")) ?? "missing");
+  await expect(applyBtn).toHaveAttribute("aria-describedby", (await why.getAttribute("id")) ?? "missing");
+  await expect(mass).toBeFocused();
+  await expect(page.getByTestId("beginner-status")).toBeEmpty();
+  const btnBox = await applyBtn.boundingBox();
+  const whyBox = await why.boundingBox();
+  expect((whyBox?.y ?? 0) >= (btnBox?.y ?? 0) + (btnBox?.height ?? 0) - 1).toBe(true); // below, not beside
   await mass.fill("");
   await expect(why).toHaveCount(0);
   await expect(page.getByTestId("beginner-apply")).not.toHaveAttribute("aria-describedby", /./);
@@ -146,7 +159,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   // Tidur malam: "Sampai pagi" default (= no sleepHours) and stays calibrated for Sedang.
   await expect(sleep.locator("legend")).toHaveText("Tidur berapa jam tiap malam?");
   await expect(chip("Sampai pagi")).toBeChecked();
-  for (const label of ["1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri"]) await expect(chip(label)).toBeVisible();
+  for (const label of ["1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri (opsional)"]) await expect(chip(label)).toBeVisible();
   await expect(page.getByTestId("beginner-confidence")).toHaveText("dikalibrasi");
   await expect(page.getByTestId("beginner-short-sleep")).toHaveCount(0);
 
@@ -176,7 +189,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
 
   // Atur sendiri from "Sampai pagi" (tidur malam): every field is optional (empty = preset). The sleep field stays
   // empty because "until morning" has no fixed length; no message on open.
-  await chip("Atur sendiri").check();
+  await chip("Atur sendiri (opsional)").check();
   const hours = panel.getByLabel("Tidur per malam (jam)");
   await expect(hours).toHaveValue("");
   await expect(page.getByTestId("beginner-sleep-hint")).toContainText("Kosong = ikut preset.");
@@ -187,7 +200,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   // From a chip, Atur sendiri keeps that chip's hours.
   await chip("3 jam").check();
   await hours.waitFor({ state: "detached" });
-  await chip("Atur sendiri").check();
+  await chip("Atur sendiri (opsional)").check();
   await expect(hours).toHaveValue("3");
   await expect(hours).toHaveAttribute("min", "0.5");
   await expect(hours).toHaveAttribute("max", "10");
@@ -207,14 +220,20 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   await expect(sleepErr).toContainText("0,5 jam dan 10 jam");
   await expect(hours).toHaveAttribute("aria-invalid", "true");
   await expect(hours).toHaveAttribute("aria-describedby", new RegExp((await sleepErr.getAttribute("id")) ?? "missing"));
-  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute("aria-disabled", "true");
+  const statusBefore = (await page.getByTestId("beginner-status").textContent()) ?? "";
+  await apply.click({ force: true }); // a real mouse click on the aria-disabled button (Playwright waits on aria-disabled otherwise)
   const why = page.getByTestId("beginner-apply-reason");
-  await expect(why).toHaveText("Perbaiki isian Atur sendiri dulu.");
+  await expect(why).toHaveText("Perbaiki tidur per malam dulu.");
   await expect(apply).toHaveAttribute("aria-describedby", (await why.getAttribute("id")) ?? "missing");
+  await expect(hours).toBeFocused();
+  await expect(page.getByTestId("beginner-status")).toHaveText(statusBefore); // nothing applied
 
   // Valid: the ≤ 3 h hint is linked to the field, apply works, badge stays "perkiraan kasar".
   await hours.fill("2");
   await expect(sleepErr).toHaveCount(0);
+  await expect(why).toHaveCount(0);
+  await expect(apply).not.toHaveAttribute("aria-disabled", "true");
   const shortHint = page.getByTestId("beginner-short-sleep");
   await expect(hours).toHaveAttribute("aria-describedby", new RegExp((await shortHint.getAttribute("id")) ?? "missing"));
   await expect(apply).toBeEnabled();
@@ -224,7 +243,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
 
   // Persisted: the manual value comes back after reload.
   await page.reload();
-  await expect(chip("Atur sendiri")).toBeChecked();
+  await expect(chip("Atur sendiri (opsional)")).toBeChecked();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveValue("2");
   await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
   expect(consoleErrors).toEqual([]);

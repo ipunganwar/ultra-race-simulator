@@ -107,6 +107,11 @@ details.settings > summary {
 .badge.ok { color: #15803d; }
 button.primary { font-size: 1rem; padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #fff; cursor: pointer; }
 button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Pemula apply: aria-disabled keeps it focusable; looks disabled; the reason sits on its own line below. */
+button.primary[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.apply-block { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.apply-block .apply-why { margin: 0; font-size: 0.9rem; }
+.apply-block .hint { margin: 0; }
 
 /* Hasil estimasi */
 .result { display: grid; gap: 0.85rem; min-width: 0; }

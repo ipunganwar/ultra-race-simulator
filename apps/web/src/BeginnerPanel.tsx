@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { ZodError } from "zod";
 import {
   CLIMB_REF_GRADE_PCT,
   CLIMB_SPEED_KMH_MAX,
@@ -27,6 +26,7 @@ import {
   type RestStyle,
 } from "@urs/engine";
 import { ConfidenceBadge, ROUGH_HINT, isRough } from "./ConfidenceBadge";
+import { tryEngine, usableRouteKm, zodMessage } from "./engineResult";
 
 const LEVEL_LABELS: Record<PresetLevel, { title: string; hint: string }> = {
   santai: { title: "Santai", hint: "lebih pelan, banyak menikmati jalan" },
@@ -75,24 +75,6 @@ const inputNum = (n: number): string => String(Math.round(n * 10) / 10);
 /** Text field → number; empty (or whitespace) is `undefined`, never `Number("") === 0`. */
 export const parseField = (raw: string): number | undefined => (raw.trim() === "" ? undefined : Number(raw));
 
-/** First message of an engine ZodError (Indonesian text from the engine), or null for anything else. */
-function zodMessage(e: unknown): { field: string; message: string } | null {
-  if (!(e instanceof ZodError)) return null;
-  const issue = e.issues[0];
-  return { field: String(issue?.path[0] ?? ""), message: issue?.message ?? "Isian tidak valid." };
-}
-
-/** Run an engine helper that throws ZodError on bad input: the value, or the engine's message. Other errors are bugs and rethrow. */
-function tryEngine<T>(fn: () => T): { ok: true; value: T } | { ok: false; message: string } {
-  try {
-    return { ok: true, value: fn() };
-  } catch (e) {
-    const z = zodMessage(e);
-    if (!z) throw e;
-    return { ok: false, message: z.message };
-  }
-}
-
 /**
  * Atur sendiri sleep prefill: the chip the rider had, else the engine's own sleep for this preset when it is a
  * fixed duration (clockWake "" → sleepDurationMin), snapped to SLEEP_HOURS_STEP and clamped to MIN..MAX.
@@ -101,7 +83,9 @@ function tryEngine<T>(fn: () => T): { ok: true; value: T } | { ok: false; messag
  */
 function prefillSleep(choice: SleepChoice, level: PresetLevel, restStyle: RestStyle): string {
   if (typeof choice === "number") return String(choice);
-  const s = beginnerPreset({ level, restStyle }).settings;
+  const r = tryEngine(() => beginnerPreset({ level, restStyle }).settings);
+  if (!r.ok) return "";
+  const s = r.value;
   if (s.sleepMode !== "clock" || s.clockWake !== "") return "";
   const snapped = Math.round(s.sleepDurationMin / 60 / SLEEP_HOURS_STEP) * SLEEP_HOURS_STEP;
   return String(Math.min(SLEEP_HOURS_MAX, Math.max(SLEEP_HOURS_MIN, snapped)));
@@ -167,9 +151,16 @@ function flatProblem(v: number | undefined): string | null {
     ? null
     : `Speed datar harus antara ${fmtNum(FlatSpeedSchema.minValue ?? 0)} dan ${fmtNum(FlatSpeedSchema.maxValue ?? 0)} km/j.`;
 }
-function climbProblem(v: number | undefined): string | null {
+/**
+ * Climb speed check. With live engine bounds (same helper the engine validates with), anything outside them,
+ * including values outside the 3–30 schema, gets one message naming the bounds. Without bounds: engine schema.
+ */
+function climbProblem(v: number | undefined, bounds: { minKmh: number; maxKmh: number } | null): string | null {
   if (v === undefined) return null; // empty = estimate from the preset
   if (!Number.isFinite(v)) return "Speed tanjakan harus berupa angka.";
+  if (bounds && (v < bounds.minKmh || v > bounds.maxKmh)) {
+    return `Di luar rentang masuk akal (${fmtNum(bounds.minKmh)}–${fmtNum(bounds.maxKmh)} km/j).`;
+  }
   return ClimbSpeedKmhSchema.safeParse(v).success ? null : `Speed tanjakan harus antara ${fmtNum(CLIMB_SPEED_KMH_MIN)} dan ${fmtNum(CLIMB_SPEED_KMH_MAX)} km/j.`;
 }
 function sleepProblem(v: number | undefined): string | null {
@@ -205,6 +196,14 @@ interface Props {
 }
 
 type Field = "flat" | "climb" | "rest" | "sleep";
+type ApplyField = Field | "mass";
+const APPLY_FIELD_NAMES: Record<ApplyField, string> = {
+  sleep: "tidur per malam",
+  rest: "istirahat total",
+  flat: "speed datar",
+  climb: "speed tanjakan",
+  mass: "berat badan",
+};
 const NO_TOUCH: Record<Field, boolean> = { flat: false, climb: false, rest: false, sleep: false };
 
 export function BeginnerPanel({ value, onValidChange, routeName, applied, onApplied, onPreview, routeKm, routeAscentM, previewSleepCount }: Props) {
@@ -223,6 +222,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const [sleepRaw, setSleepRaw] = useState<string>(applied?.sleepHours === undefined ? "" : String(applied.sleepHours));
   const [touched, setTouched] = useState<Record<Field, boolean>>(NO_TOUCH);
   const [status, setStatus] = useState<string | null>(null);
+  const [applyTried, setApplyTried] = useState(false);
   const touch = (f: Field): void => setTouched((t) => (t[f] ? t : { ...t, [f]: true }));
 
   const manual = choice === "manual";
@@ -237,13 +237,17 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const sleepErr = manual ? sleepProblem(sleepValue) : null;
   const sleepHours: number | undefined = manual ? (sleepErr ? undefined : sleepValue) : choice === "pagi" ? undefined : choice;
 
+  // Per-route conversions only with a usable distance (> 0 km); a 0 km route (e.g. two identical GPX points) would throw.
+  const restKm = usableRouteKm(routeKm);
+  const restDisabledReason =
+    routeKm === null ? "Buka rute dulu: jam istirahat dihitung dari jarak rute." : restKm === null ? "Jarak rute 0 km, istirahat total nggak bisa dihitung." : null;
   let restErr: string | null = null;
   let restRate: number | undefined = manual ? restoredRate : undefined;
   if (manual && restRaw !== null) {
     const hours = parseField(restRaw);
     if (hours === undefined) restRate = undefined;
-    else if (routeKm !== null) {
-      const r = tryEngine(() => stopRateFromTotalHours(hours, routeKm));
+    else if (restKm !== null) {
+      const r = tryEngine(() => stopRateFromTotalHours(hours, restKm));
       if (r.ok) restRate = r.value;
       else restErr = r.message;
     }
@@ -266,10 +270,12 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const climbEstimate = baseSettings ? tryEngine(() => climbSpeedFromSettings(baseSettings)) : null;
   const climbShown = climbDirty ? climbRaw : climbEstimate?.ok ? inputNum(climbEstimate.value) : "";
   const climbValue = manual && climbDirty && !climbDisabledReason ? parseField(climbRaw) : undefined;
-  let climbErr = manual && climbDirty && !climbDisabledReason ? climbProblem(climbValue) : null;
+  let climbErr = manual && climbDirty && !climbDisabledReason ? climbProblem(climbValue, bounds?.ok ? bounds.value : null) : null;
 
-  const restShown = restRaw ?? (routeKm !== null && baseSettings ? inputNum(totalHoursFromStopRate(baseSettings.stopMinPer100Km, routeKm)) : "");
-  const restMax = routeKm !== null ? Math.floor(totalHoursFromStopRate(StopRateSchema.maxValue ?? 0, routeKm) * 10) / 10 : undefined;
+  const restNow = restKm !== null && baseSettings ? tryEngine(() => totalHoursFromStopRate(baseSettings.stopMinPer100Km, restKm)) : null;
+  const restShown = restKm === null ? "" : (restRaw ?? (restNow?.ok ? inputNum(restNow.value) : ""));
+  const restMaxRun = restKm !== null ? tryEngine(() => totalHoursFromStopRate(StopRateSchema.maxValue ?? 0, restKm)) : null;
+  const restMax = restMaxRun?.ok ? Math.floor(restMaxRun.value * 10) / 10 : undefined;
 
   const input: BeginnerInput = {
     level,
@@ -291,7 +297,6 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
     else generalErr = previewRun.message;
   }
   const preview = previewRun?.ok ? previewRun.preset : null;
-  const invalid = fieldInvalid || preview === null;
 
   useEffect(() => {
     onPreview(previewRun?.ok ? { settings: previewRun.settings, confidence: previewRun.preset.meta.confidence } : null);
@@ -303,15 +308,24 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
     rest: touched.rest ? restErr : null,
     sleep: touched.sleep ? sleepErr : null,
   };
-  const visibleProblem = Boolean(massError || shown.flat || shown.climb || shown.rest || shown.sleep || generalErr);
-  const blocked = visibleProblem;
-  const applyReason = massError
-    ? "Perbaiki berat badan dulu."
-    : shown.flat || shown.climb || shown.rest || shown.sleep
-      ? "Perbaiki isian Atur sendiri dulu."
+  // First invalid field in DOM order (sleep, rest, flat, climb, mass): named in the one-line reason and focused.
+  const problems: [ApplyField, string | null][] = [
+    ["sleep", sleepErr],
+    ["rest", restErr],
+    ["flat", flatErr],
+    ["climb", climbErr],
+    ["mass", massError],
+  ];
+  const firstInvalid = problems.find(([, err]) => err !== null)?.[0] ?? null;
+  const applyBlocked = firstInvalid !== null || generalErr !== null || !previewRun?.ok;
+  // Shown only after a click while invalid; clears itself once everything is valid again.
+  const applyReason = !applyTried || !applyBlocked
+    ? null
+    : firstInvalid
+      ? `Perbaiki ${APPLY_FIELD_NAMES[firstInvalid]} dulu.`
       : generalErr
         ? `Pilihan ini belum bisa dihitung: ${generalErr}`
-        : null;
+        : "Perbaiki isian dulu.";
   const shortSleep = sleepHours !== undefined && sleepHours <= SHORT_SLEEP_MAX_H;
 
   function onRestStyle(r: RestStyle): void {
@@ -334,14 +348,14 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   }
 
   function onApply(): void {
-    if (blocked) return;
-    if (invalid || !previewRun?.ok) {
-      // Problems the rider has not seen yet: show them and move focus to the first one; nothing is applied.
+    if (applyBlocked || !previewRun?.ok) {
+      // Nothing is applied: reveal the field messages, show one reason below the button, focus the first invalid field.
       setTouched({ flat: true, climb: true, rest: true, sleep: true });
-      const first = flatErr ? "flat" : climbErr ? "climb" : restErr ? "rest" : sleepErr ? "sleep" : null;
-      if (first) document.getElementById(`${ids}-${first}`)?.focus();
+      setApplyTried(true);
+      if (firstInvalid) document.getElementById(`${ids}-${firstInvalid}`)?.focus();
       return;
     }
+    setApplyTried(false);
     if (hasCustomSettings(value, applied) && !window.confirm("Pengaturan rider dan tidur yang sudah kamu ubah akan diganti preset ini. Checkpoint, waktu start, dan time zone tetap. Lanjut?")) return;
     onValidChange(previewRun.settings);
     onApplied(input);
@@ -360,7 +374,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
 
   return (
     <section className="settings beginner" aria-labelledby={`${ids}-title`} data-testid="beginner-panel">
-      <h2 id={`${ids}-title`}>Mode pemula: 4 pertanyaan</h2>
+      <h2 id={`${ids}-title`}>Mode Pemula</h2>
 
       <div className="q">
         <p className="q-title">1. Rute</p>
@@ -441,7 +455,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
             ))}
             <label className="chip-radio">
               <input type="radio" name={`${ids}-sleep-choice`} checked={manual} onChange={() => onChoice("manual")} />
-              Atur sendiri
+              Atur sendiri (opsional)
             </label>
           </div>
           {manual && (
@@ -499,20 +513,23 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
               max={restMax}
               step="any"
               value={restShown}
-              disabled={routeKm === null}
+              disabled={restDisabledReason !== null}
               onChange={(e) => {
                 setRestRaw(e.target.value);
                 touch("rest");
               }}
               onBlur={() => touch("rest")}
               aria-invalid={Boolean(shown.rest)}
-              aria-describedby={describedBy(`${ids}-rest-hint`, shown.rest && `${ids}-rest-err`)}
+              aria-describedby={describedBy(`${ids}-rest-hint`, restDisabledReason === null && `${ids}-rest-route`, shown.rest && `${ids}-rest-err`)}
             />
             <small id={`${ids}-rest-hint`} className="hint" data-testid="beginner-rest-hint">
-              {routeKm === null
-                ? "Buka rute dulu: jam istirahat dihitung dari jarak rute."
-                : `Total semua stop pendek di rute ini, di luar tidur. Kosong = ikut preset.`}
+              {restDisabledReason ?? "Total semua stop pendek di rute ini, di luar tidur. Kosong = ikut preset."}
             </small>
+            {restDisabledReason === null && (
+              <small id={`${ids}-rest-route`} className="hint" data-testid="beginner-rest-route">
+                Dihitung ulang dari jarak rute ini.
+              </small>
+            )}
             {shown.rest && (
               <small id={`${ids}-rest-err`} className="err" data-testid="beginner-rest-error">
                 {shown.rest}
@@ -647,21 +664,22 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
         </div>
       )}
 
-      <div className="row">
+      <div className="apply-block">
+        {/* aria-disabled (not disabled): stays focusable, and a click explains what to fix instead of doing nothing. */}
         <button
           type="button"
           className="primary"
           onClick={onApply}
-          disabled={blocked}
+          aria-disabled={applyBlocked ? "true" : undefined}
           aria-describedby={applyReason ? `${ids}-apply-why` : undefined}
           data-testid="beginner-apply"
         >
           Pakai ke pengaturan
         </button>
         {applyReason && (
-          <small id={`${ids}-apply-why`} className="err inline" data-testid="beginner-apply-reason">
+          <p id={`${ids}-apply-why`} className="err apply-why" data-testid="beginner-apply-reason">
             {applyReason}
-          </small>
+          </p>
         )}
         <p className="hint" aria-live="polite" data-testid="beginner-status">
           {status}
