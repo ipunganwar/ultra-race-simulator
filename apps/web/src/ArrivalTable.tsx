@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { DistanceMark, ScenarioName } from "@urs/engine";
+import type { DistanceMark } from "@urs/engine";
+import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import { makeWhen, startMs, zoneOf } from "./time";
 
 interface Props {
@@ -8,8 +9,6 @@ interface Props {
   startLocal: string;
   timeZone: string;
 }
-
-const SCENARIOS: ScenarioName[] = ["optimistic", "base", "conservative"];
 
 export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
   const [every, setEvery] = useState<10 | 50>(50);
@@ -34,7 +33,7 @@ export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
           <tr>
             <th>Km</th>
             {SCENARIOS.map((s) => (
-              <th key={s}>{s}</th>
+              <th key={s}>{SCENARIO_LABELS[s]}</th>
             ))}
             <th>Gelap?</th>
           </tr>
@@ -51,7 +50,7 @@ export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
           ))}
         </tbody>
       </table>
-      <p className="hint">Stop pendek disebar rata per km. Tidur dan stop checkpoint disisipkan di km-nya. "Gelap" mengikuti skenario base.</p>
+      <p className="hint">Stop pendek disebar rata per km. Tidur dan stop checkpoint disisipkan di km-nya. "Gelap" mengikuti skenario dasar.</p>
     </section>
   );
 }

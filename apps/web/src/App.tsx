@@ -7,11 +7,11 @@ import {
   type GlobalSettings,
   type PlannerSettings,
   type RoutePlan,
-  type ScenarioName,
 } from "@urs/engine";
 import { ArrivalTable } from "./ArrivalTable";
 import { CheckpointResults } from "./CheckpointResults";
 import { RouteList } from "./RouteList";
+import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import { fmtClock, fmtDuration, zoneOf } from "./time";
 import { SettingsForm } from "./SettingsForm";
 import { getSim } from "./simClient";
@@ -41,7 +41,24 @@ const RouteMap = lazy(() => import("./RouteMap").then((m) => ({ default: m.Route
 const ElevationChart = lazy(() => import("./ElevationChart").then((m) => ({ default: m.ElevationChart })));
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
-const SCENARIOS: ScenarioName[] = ["optimistic", "base", "conservative"];
+
+// Engine strings that change the sleep/night model (packages/engine simulate.ts). Shown as callouts, not buried in <details>.
+const START_WARNING_NIGHT = "Waktu start belum diisi: efek riding malam tidak dihitung.";
+const START_WARNING_CLOCK = "Mode tidur 'jam' butuh waktu start; sementara dipakai aturan interval (tiap N jam riding).";
+const MODEL_WARNING_PLANNED = "Mode tidur 'planned' tapi belum ada lokasi tidur.";
+const START_WARNINGS = new Set([START_WARNING_NIGHT, START_WARNING_CLOCK]);
+
+function splitWarnings(warnings: string[], startMissing: boolean): { promoted: string[]; rest: string[] } {
+  const promoted: string[] = [];
+  const rest: string[] = [];
+  for (const w of warnings) {
+    // The start-time callout already covers these two when start is empty.
+    if (startMissing && START_WARNINGS.has(w)) continue;
+    if (w === MODEL_WARNING_PLANNED || START_WARNINGS.has(w)) promoted.push(w);
+    else rest.push(w);
+  }
+  return { promoted, rest };
+}
 
 export function App() {
   const [global, setGlobal] = useState<GlobalSettings>(loadGlobalSettings);
@@ -50,6 +67,7 @@ export function App() {
   const [orphanPlan, setOrphanPlan] = useState<RoutePlan>(() => defaultRoutePlan());
   const [routes, setRoutes] = useState<RouteMeta[]>([]);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [out, setOut] = useState<RunOutput | null>(null);
@@ -139,6 +157,8 @@ export function App() {
       setError("File terlalu besar (maks 100 MB).");
       return;
     }
+    setReading(true);
+    setError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const added = await addRoute(file.name, bytes, planForNew);
@@ -149,6 +169,8 @@ export function App() {
       refreshRoutes();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReading(false);
     }
   }
 
@@ -187,42 +209,22 @@ export function App() {
   }
 
   const tz = settings.timeZone;
+  const startMissing = settings.startLocal === "";
+  const warnings = out ? splitWarnings(out.warnings, startMissing) : { promoted: [], rest: [] };
 
-  return (
-    <main>
-      <header>
-        <h1>Ultra Race Simulator</h1>
-        <p className="hint">Semua dihitung di browser kamu. File GPX/FIT tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
-      </header>
+  const fileInput = (
+    <input
+      id="route-file"
+      data-testid="gpx-input"
+      type="file"
+      accept=".gpx,.fit,application/gpx+xml,application/vnd.ant.fit"
+      onChange={(e) => void onRouteFile(e)}
+      hidden
+    />
+  );
 
-      <section className="row">
-        <label>
-          File rute (GPX / FIT)
-          <input type="file" accept=".gpx,.fit,application/gpx+xml,application/vnd.ant.fit" onChange={(e) => void onRouteFile(e)} data-testid="gpx-input" />
-        </label>
-        {route && (
-          <span className="hint" data-testid="current-route">
-            Rute: {route.meta.name} ({route.meta.format.toUpperCase()}){" "}
-            <button
-              type="button"
-              onClick={() => {
-                setRoute(null);
-                setOut(null);
-                void clearLastRoute();
-              }}
-            >
-              Tutup
-            </button>
-          </span>
-        )}
-      </section>
-      {notice && (
-        <p className="hint" data-testid="notice">
-          {notice}
-        </p>
-      )}
-      <RouteList routes={routes} currentId={route?.meta.id ?? null} onOpen={(id) => void onOpenRoute(id)} onDelete={(id) => void onDeleteRoute(id)} />
-
+  const settingsBlock = (
+    <>
       <SettingsForm
         value={settings}
         onValidChange={onValidChange}
@@ -241,71 +243,175 @@ export function App() {
         </label>
         <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
       </div>
+    </>
+  );
 
-      {busy && <p>Menghitung…</p>}
-      {error && <p className="err">Error: {error}</p>}
+  return (
+    <main>
+      <header>
+        <h1>Ultra Race Simulator</h1>
+        <p className="hint">Semua dihitung di browser kamu. File GPX/FIT tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
+      </header>
 
-      {out && (
-        <section data-testid="result">
-          <h2>{out.name ?? route?.meta.name ?? "Route"}</h2>
-          <p>
-            {(out.distanceM / 1000).toFixed(1)} km · ascent {Math.round(out.ascentM)} m · base power {Math.round(out.basePowerW)} W · {out.pointCount} titik
-          </p>
-          {out.sunAtStart && (
-            <p className="hint" data-testid="sun-at-start">
-              Di lokasi start: matahari terbit {fmtClock(out.sunAtStart.sunriseMs, tz)}, terbenam {fmtClock(out.sunAtStart.sunsetMs, tz)}
-              {out.sunAtStart.polar ? ` (polar ${out.sunAtStart.polar})` : ""} — jam {zoneOf(tz)}.
-            </p>
-          )}
-          <table className="num" data-testid="scenarios">
-            <thead>
-              <tr>
-                <th>Skenario</th>
-                <th>Moving</th>
-                <th>Stop</th>
-                <th>Tidur</th>
-                <th>Riding malam</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {SCENARIOS.map((k) => {
-                const s = out.scenarios[k];
-                return (
-                  <tr key={k}>
-                    <td>{k}</td>
-                    <td>{fmtDuration(s.movingTimeS)}</td>
-                    <td>{fmtDuration(s.stopTimeS)}</td>
-                    <td>
-                      {fmtDuration(s.sleepTimeS)} ({s.sleepCount}×)
-                    </td>
-                    <td>{fmtDuration(s.nightMovingS)}</td>
-                    <td data-testid={`total-${k}`}>
-                      <b>{fmtDuration(s.totalTimeS)}</b>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {out.warnings.length > 0 && (
-            <details>
-              <summary>{out.warnings.length} warning</summary>
-              <ul>
-                {out.warnings.slice(0, 20).map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-          <Suspense fallback={<p className="hint">Memuat peta &amp; grafik…</p>}>
-            <RouteMap track={out.track} />
-            <ElevationChart profile={out.profile} />
-          </Suspense>
-          <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
-          <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
+      {fileInput}
+
+      {!route && (
+        <section className="empty" data-testid="empty-state">
+          <h2>Unggah rute untuk mulai</h2>
+          <p>Pilih file GPX atau FIT dari rute event kamu. Estimasi finish dan rencana pacing dihitung di browser ini; file tidak dikirim ke server.</p>
+          <label className="button primary" htmlFor="route-file">
+            Unggah GPX atau FIT
+          </label>
         </section>
       )}
+
+      {route && (
+        <section className="row">
+          <span className="hint" data-testid="current-route">
+            Rute: {route.meta.name} ({route.meta.format.toUpperCase()}){" "}
+            <button
+              type="button"
+              onClick={() => {
+                setRoute(null);
+                setOut(null);
+                void clearLastRoute();
+              }}
+            >
+              Tutup
+            </button>
+          </span>
+          <label className="button" htmlFor="route-file">
+            Unggah rute lain
+          </label>
+        </section>
+      )}
+      {notice && (
+        <p className="hint" data-testid="notice">
+          {notice}
+        </p>
+      )}
+      <RouteList routes={routes} currentId={route?.meta.id ?? null} onOpen={(id) => void onOpenRoute(id)} onDelete={(id) => void onDeleteRoute(id)} />
+
+      {route && startMissing && (
+        <div className="warn" role="status" data-testid="start-needed">
+          Isi <a href="#startLocal">waktu start</a> di bagian Event supaya tidur jam dan riding malam dihitung. Tanpa itu, jam tiba ditampilkan sebagai durasi sejak start.
+        </div>
+      )}
+
+      {reading && (
+        <p aria-live="polite" data-testid="busy-reading">
+          Membaca file…
+        </p>
+      )}
+      {busy && (
+        <p aria-live="polite" data-testid="busy-running">
+          Menghitung…
+        </p>
+      )}
+      {error && (
+        <p className="err" role="alert" data-testid="error">
+          {error}
+        </p>
+      )}
+
+      {route ? (
+        <div className={out ? "workspace has-result" : "workspace"}>
+          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted)}</div>}
+          <div className="settings-col">{settingsBlock}</div>
+          {out && (
+            <div className="hasil-rest">
+              {warnings.rest.length > 0 && (
+                <details>
+                  <summary>
+                    {warnings.rest.length} peringatan
+                  </summary>
+                  <ul>
+                    {warnings.rest.slice(0, 20).map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <Suspense fallback={<p className="hint">Memuat peta &amp; grafik…</p>}>
+                <RouteMap track={out.track} />
+                <ElevationChart profile={out.profile} />
+              </Suspense>
+              <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
+              <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
+            </div>
+          )}
+        </div>
+      ) : (
+        settingsBlock
+      )}
     </main>
+  );
+}
+
+function resultHero(out: RunOutput, routeName: string | undefined, tz: string, promoted: string[]) {
+  const base = out.scenarios.base;
+  const opt = out.scenarios.optimistic;
+  const cons = out.scenarios.conservative;
+  return (
+    <section data-testid="result">
+      <h2>{out.name ?? routeName ?? "Rute"}</h2>
+      <p>
+        {(out.distanceM / 1000).toFixed(1)} km · tanjakan {Math.round(out.ascentM)} m · {base.avgMovingSpeedKmh.toFixed(1)} km/h rata-rata (bergerak)
+      </p>
+      <p className="hint">Estimasi waktu tempuh — skenario dasar</p>
+      <p className="hero-time">{fmtDuration(base.totalTimeS)}</p>
+      <p className="hero-range">
+        Rentang {fmtDuration(opt.totalTimeS)} (optimistis) – {fmtDuration(cons.totalTimeS)} (konservatif)
+      </p>
+      <p className="hint">
+        Optimistis dan konservatif menggeser daya (±5%) dan waktu berhenti/tidur (±25%) dari skenario dasar. Ini bukan selang kepercayaan.
+      </p>
+      {out.sunAtStart && (
+        <p className="hint" data-testid="sun-at-start">
+          Di lokasi start: matahari terbit {fmtClock(out.sunAtStart.sunriseMs, tz)}, terbenam {fmtClock(out.sunAtStart.sunsetMs, tz)}
+          {out.sunAtStart.polar ? ` (polar ${out.sunAtStart.polar})` : ""} — jam {zoneOf(tz)}.
+        </p>
+      )}
+      {promoted.length > 0 && (
+        <div className="warn" role="status" data-testid="model-warnings">
+          <ul>
+            {promoted.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <table className="num" data-testid="scenarios">
+        <thead>
+          <tr>
+            <th>Skenario</th>
+            <th>Moving</th>
+            <th>Stop</th>
+            <th>Tidur</th>
+            <th>Riding malam</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SCENARIOS.map((k) => {
+            const s = out.scenarios[k];
+            return (
+              <tr key={k}>
+                <td>{SCENARIO_LABELS[k]}</td>
+                <td>{fmtDuration(s.movingTimeS)}</td>
+                <td>{fmtDuration(s.stopTimeS)}</td>
+                <td>
+                  {fmtDuration(s.sleepTimeS)} ({s.sleepCount}×)
+                </td>
+                <td>{fmtDuration(s.nightMovingS)}</td>
+                <td data-testid={`total-${k}`}>
+                  <b>{fmtDuration(s.totalTimeS)}</b>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

@@ -276,7 +276,7 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
         <div className="grid">
           <label>
             Start (jam lokal event)
-            <input type="datetime-local" name="startLocal" value={draft.startLocal} onChange={(e) => update({ ...draft, startLocal: e.target.value })} />
+            <input type="datetime-local" id="startLocal" name="startLocal" value={draft.startLocal} onChange={(e) => update({ ...draft, startLocal: e.target.value })} />
             {err("startLocal")}
           </label>
           <label>

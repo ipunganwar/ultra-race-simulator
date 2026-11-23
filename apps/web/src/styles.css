@@ -9,6 +9,15 @@ main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; }
 .settings input, .settings select { padding: 4px 6px; }
 input[aria-invalid="true"] { outline: 2px solid crimson; }
 label.button { border: 1px solid #8886; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 13px; }
+label.button.primary {
+  display: inline-block;
+  font-size: 1rem;
+  padding: 0.6rem 1.15rem;
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 8px;
+}
 table.num { border-collapse: collapse; margin: 0.5rem 0; }
 table.num th, table.num td { padding: 4px 10px; text-align: right; border-bottom: 1px solid #8883; }
 table.num th:first-child, table.num td:first-child { text-align: left; }
@@ -24,8 +33,31 @@ table.cp-edit td { padding: 4px; vertical-align: top; }
 table.cp-edit input[name="cp-name"] { width: 100%; min-width: 120px; }
 table.cp-edit input[type="number"] { width: 80px; }
 .warn { border: 1px solid #d97706; background: rgba(217, 119, 6, 0.08); border-radius: 8px; padding: 0.5rem 1rem; margin: 0.5rem 0; }
+.warn ul { margin: 0.35rem 0 0; padding-left: 1.2rem; }
 td.st-miss { color: crimson; font-weight: 600; }
 td.st-tight { color: #b45309; }
 tr.night td { background: rgba(30, 41, 90, 0.08); }
 details.routes { margin: 0.5rem 0; }
 details.routes tr.current td { font-weight: 600; }
+.empty { border: 1px dashed #8888; border-radius: 12px; padding: 2rem 1.25rem; margin: 1rem 0 1.25rem; text-align: center; }
+.empty h2 { margin: 0 0 0.5rem; font-size: 1.35rem; }
+.empty p { max-width: 36rem; margin: 0 auto 1.1rem; line-height: 1.45; }
+.hero-time { font-size: 2.25rem; font-weight: 700; line-height: 1.15; margin: 0.15rem 0 0.35rem; }
+.hero-range { font-size: 1.05rem; margin: 0.15rem 0 0.5rem; }
+.workspace { display: grid; gap: 1.25rem; }
+.workspace .hasil-hero { min-width: 0; }
+.workspace .hasil-rest { min-width: 0; }
+.workspace .settings-col { min-width: 0; }
+@media (min-width: 960px) {
+  main { max-width: 1180px; }
+  .workspace.has-result {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 26rem);
+    grid-template-areas:
+      "hero settings"
+      "rest settings";
+    align-items: start;
+  }
+  .hasil-hero { grid-area: hero; }
+  .hasil-rest { grid-area: rest; }
+  .settings-col { grid-area: settings; }
+}

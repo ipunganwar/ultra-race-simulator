@@ -1,7 +1,7 @@
-import type { CheckpointResult, CutoffStatus, ScenarioName } from "@urs/engine";
+import type { CheckpointResult, CutoffStatus } from "@urs/engine";
+import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import { fmtDuration, makeWhen } from "./time";
 
-const SCENARIOS: ScenarioName[] = ["optimistic", "base", "conservative"];
 const STATUS_LABEL: Record<CutoffStatus, string> = { none: "", ok: "OK", tight: "tipis", miss: "telat" };
 
 interface Props {
@@ -33,7 +33,8 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
                 {bad
                   .map((s) => {
                     const slack = c.slackS?.[s] ?? NaN;
-                    return c.status[s] === "miss" ? `${s} telat ${fmtDuration(-slack)}` : `${s} tipis (sisa ${fmtDuration(slack)})`;
+                    const label = SCENARIO_LABELS[s];
+                    return c.status[s] === "miss" ? `${label} telat ${fmtDuration(-slack)}` : `${label} tipis (sisa ${fmtDuration(slack)})`;
                   })
                   .join(", ")}
               </li>
@@ -47,7 +48,7 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
             <th>Checkpoint</th>
             <th>Km</th>
             {SCENARIOS.map((s) => (
-              <th key={s}>Tiba {s}</th>
+              <th key={s}>Tiba {SCENARIO_LABELS[s]}</th>
             ))}
             <th>Cutoff</th>
             <th>Status</th>
@@ -67,13 +68,13 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
               <td>
                 {c.cutoffElapsedS === undefined
                   ? "-"
-                  : SCENARIOS.map((s) => `${s[0]?.toUpperCase()}:${STATUS_LABEL[c.status[s]]}`).join(" ")}
+                  : SCENARIOS.map((s) => `${SCENARIO_LABELS[s]}:${STATUS_LABEL[c.status[s]]}`).join(" ")}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="hint">Status per skenario (O/B/C). "Tipis" = sisa waktu di bawah margin cutoff.</p>
+      <p className="hint">Status per skenario (Optimistis / Dasar / Konservatif). "Tipis" = sisa waktu di bawah margin cutoff.</p>
     </section>
   );
 }

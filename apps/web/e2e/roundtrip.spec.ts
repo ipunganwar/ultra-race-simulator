@@ -27,12 +27,15 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   });
 
   await page.goto("/");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("gpx-input").setInputFiles(RIDE);
 
   // Worker round-trip produced scenario totals.
   const base = page.getByTestId("total-base");
   await expect(base).toHaveText(/\d+j \d{2}m/);
   await expect(page.getByTestId("result")).toContainText("30.0 km");
+  await expect(page.getByTestId("empty-state")).toHaveCount(0);
+  await expect(page.getByTestId("start-needed")).toBeVisible();
 
   // Arrival table: durations until a start time is set, then clock times.
   const arrivals = page.getByTestId("arrivals");
@@ -41,6 +44,7 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   await page.getByRole("combobox", { name: "Interval tabel tiba" }).selectOption("10");
   await expect(arrivals.locator("tbody tr")).toHaveCount(3);
   await page.locator('input[type="datetime-local"]').fill("2026-12-01T05:00");
+  await expect(page.getByTestId("start-needed")).toHaveCount(0);
   await expect(arrivals).not.toContainText("+");
   // The start time changes night effects, so let that re-run finish first.
   const baseBefore = await settled(base);

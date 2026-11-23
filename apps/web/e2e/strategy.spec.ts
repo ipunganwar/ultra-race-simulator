@@ -32,7 +32,7 @@ test("checkpoints from waypoints + manual, cutoff warning, night segments", asyn
   await rows.nth(1).locator('input[name="cp-cutoffElapsedH"]').fill("1");
   const warning = page.getByTestId("cutoff-warning");
   await expect(warning).toContainText("CP2 Puncak");
-  await expect(warning).toContainText("base telat");
+  await expect(warning).toContainText("Dasar telat");
 
   // Manual checkpoint.
   await page.getByRole("button", { name: "+ Checkpoint" }).click();
