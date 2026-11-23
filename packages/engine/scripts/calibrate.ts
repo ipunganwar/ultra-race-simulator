@@ -1,6 +1,6 @@
 /**
  * Calibrate speed mode (no power meter) from recorded rides, with leave-one-out back-tests.
- *   pnpm calibrate <ride1.fit|gpx> <ride2> ... [--mass 84] [--cda 0.32] [--crr 0.0045] [--long-stop 60] [--json out.json]
+ *   pnpm calibrate <ride1.fit|gpx> <ride2> ... [--mass 93] [--cda 0.32] [--crr 0.0045] [--long-stop 60] [--json out.json]
  * Per ride: moving/stopped time, short stops, long stops (sleep candidates), speed vs grade, flat-speed decay, day vs night.
  * Then for each ride: fit parameters on the OTHER rides, predict this one (moving + elapsed), compare with actual.
  */
@@ -25,7 +25,7 @@ import {
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    mass: { type: "string", default: "84" },
+    mass: { type: "string", default: "93" },
     cda: { type: "string", default: "0.32" },
     crr: { type: "string", default: "0.0045" },
     "long-stop": { type: "string", default: "60" },
@@ -34,7 +34,7 @@ const { values, positionals } = parseArgs({
   },
 });
 if (positionals.length === 0) {
-  console.log("Usage: pnpm calibrate <ride...> [--mass 84] [--cda 0.32] [--crr 0.0045] [--long-stop 60] [--json out.json]");
+  console.log("Usage: pnpm calibrate <ride...> [--mass 93] [--cda 0.32] [--crr 0.0045] [--long-stop 60] [--json out.json]");
   process.exit(1);
 }
 const massKg = Number(values.mass);
@@ -208,7 +208,10 @@ const sleepDesc = (p: Params) =>
 
 const OLD_DEFAULTS: Params = { basePowerW: 220 * 0.65, fatigue: 0.5, climb: 1.15, descent: 0.3, stopMinPer100Km: 20, sleepAfterH: 18, sleepMin: 90, nightPct: 90, nightMaxKmh: 45, thresholdPct: 2, maxKmh: 60 };
 
-const h = (s: number) => `${Math.floor(s / 3600)}h${String(Math.round((s % 3600) / 60)).padStart(2, "0")}`;
+const h = (s: number) => {
+  const m = Math.round(s / 60);
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
+};
 const pct = (pred: number, act: number) => ((pred - act) / act) * 100;
 const sgn = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`;
 

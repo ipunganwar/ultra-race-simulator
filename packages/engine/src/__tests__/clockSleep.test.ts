@@ -90,11 +90,13 @@ describe("clock sleep mode", () => {
     expect(ldn?.ridingH).not.toBeCloseTo(jkt?.ridingH ?? 0, 0);
   });
 
-  it("without a start time: warning, no sleep", () => {
+  it("without a start time: warning, falls back to the interval rule", () => {
     const { startEpochMs: _omit, ...noStart } = base;
-    const r = simulate(route, rider, noStart);
-    expect(r.scenarios.base.sleepCount).toBe(0);
-    expect(r.warnings.join()).toMatch(/butuh waktu start/);
+    const r = simulate(route, rider, { ...noStart, sleepAfterRidingHours: 10, sleepDurationMin: 300 });
+    // ~27 h riding → sleeps after 10 h and 20 h riding, 300 min each.
+    expect(r.scenarios.base.sleepCount).toBe(2);
+    expect(r.scenarios.base.sleepTimeS).toBe(2 * 300 * 60);
+    expect(r.warnings.join()).toMatch(/butuh waktu start; sementara dipakai aturan interval/);
   });
 
   it("scenario spread scales the sleep duration", () => {

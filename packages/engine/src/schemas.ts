@@ -75,8 +75,8 @@ export const StrategySchema = z.object({
   /** Parameters for sleepMode "clock". Times are minutes after local midnight in `timeZone`. */
   clockSleep: z
     .object({
-      /** Window opens at this local time (1320 = 22:00). CALIBRATED (3 rides, grid 21:00–23:30). */
-      windowStartMin: z.number().int().min(0).max(1439).default(1320),
+      /** Window opens at this local time (1380 = 23:00). CALIBRATED (4 rides, grid 21:00–23:30). */
+      windowStartMin: z.number().int().min(0).max(1439).default(1380),
       /** Window length, hours (22:30 + 4 h → until 02:30). */
       windowH: z.number().min(0.5).max(12).default(4),
       /** Only sleep in the window after at least this much riding since start / last sleep. */
@@ -84,13 +84,13 @@ export const StrategySchema = z.object({
       /** Safety: sleep anyway once awake (elapsed since start / last wake) this long. */
       maxAwakeH: z.number().min(1).max(96).default(30),
       /** Wake at this local time (duration = until then, clamped). Null = fixed `sleepDurationMin`. */
-      wakeMin: z.number().int().min(0).max(1439).nullable().default(390), // CALIBRATED: 06:30
+      wakeMin: z.number().int().min(0).max(1439).nullable().default(300), // CALIBRATED: 05:00 (earliest searched)
       minDurationMin: z.number().min(0).max(1440).default(180), // PLACEHOLDER (fixed during calibration)
       maxDurationMin: z.number().min(0).max(1440).default(600), // PLACEHOLDER (fixed during calibration)
       /** Push on instead of sleeping in the window if the finish is estimated within this many riding hours. */
-      skipIfFinishWithinH: z.number().min(0).max(24).default(2),
+      skipIfFinishWithinH: z.number().min(0).max(24).default(0), // CALIBRATED (4 rides)
     })
-    .default({ windowStartMin: 1320, windowH: 4, minRidingH: 6, maxAwakeH: 30, wakeMin: 390, minDurationMin: 180, maxDurationMin: 600, skipIfFinishWithinH: 2 }),
+    .default({ windowStartMin: 1380, windowH: 4, minRidingH: 6, maxAwakeH: 30, wakeMin: 300, minDurationMin: 180, maxDurationMin: 600, skipIfFinishWithinH: 0 }),
   /** IANA zone for local clock rules (clock sleep). */
   timeZone: z.string().default("UTC"),
   plannedSleeps: z.array(PlannedSleepSchema).default([]),

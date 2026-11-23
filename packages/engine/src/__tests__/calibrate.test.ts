@@ -107,7 +107,7 @@ describe("calibrateSpeedMode", () => {
     const c = calibrateSpeedMode([a, b]);
     expect(c.flatSpeedKmh).toBeCloseTo(24, 0);
     expect(c.speedDecayPctPerHour).toBeCloseTo(1, 0);
-    const e = powerSpeedElasticity(c.flatSpeedKmh, 84, 0.32, 0.0045);
+    const e = powerSpeedElasticity(c.flatSpeedKmh, 93, 0.32, 0.0045);
     expect(e).toBeGreaterThan(2); // aero-dominated: power ∝ v^~2.4 here
     expect(e).toBeLessThan(3);
     expect(c.fatigueDecayPctPerHour).toBeCloseTo(c.speedDecayPctPerHour * e, 6);

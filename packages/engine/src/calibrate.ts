@@ -279,7 +279,7 @@ export interface SpeedModeCalibration {
  * Combine rides into speed-mode planner parameters. Weights: flat speed and decay by flat riding time,
  * stops by distance. Long stops: mean duration and mean riding hours between them (incl. from start).
  */
-export function calibrateSpeedMode(stats: RideStats[], rider = { massKg: 84, cdA: 0.32, crr: 0.0045 }): SpeedModeCalibration {
+export function calibrateSpeedMode(stats: RideStats[], rider = { massKg: 93, cdA: 0.32, crr: 0.0045 }): SpeedModeCalibration {
   if (stats.length === 0) throw new Error("Butuh minimal 1 ride.");
   let w = 0, flat = 0, decay = 0;
   for (const s of stats) {

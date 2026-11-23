@@ -1,14 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, basePowerFromSettings, toSimulationInputs, type ParseLocal } from "../planner";
+import {
+  DEFAULT_PLANNER_SETTINGS,
+  PlannerSettingsSchema,
+  basePowerFromSettings,
+  toSimulationInputs,
+  upgradeOldMassDefaults,
+  type ParseLocal,
+} from "../planner";
 import { solveSpeedMs } from "../physics";
+
+// Flat 24 km/h at 93 kg (physics inversion); asserted by value so a change in the model shows up here.
+const BASE_W = 87.6;
 
 describe("planner settings", () => {
   it("defaults: speed mode with calibrated values, mapped to engine inputs", () => {
     expect(DEFAULT_PLANNER_SETTINGS.pacingMode).toBe("speed");
     const { rider, strategy } = toSimulationInputs(DEFAULT_PLANNER_SETTINGS);
-    expect(rider.massKg).toBe(84);
-    // 24 km/h on flat at 84 kg, CdA 0.32, Crr 0.0045 ≈ 85 W at the crank.
-    expect(rider.basePowerW).toBeCloseTo(84.9, 1);
+    expect(rider.massKg).toBe(93);
+    // 24 km/h on flat at 93 kg, CdA 0.32, Crr 0.0045 ≈ 87.6 W at the crank.
+    expect(rider.basePowerW).toBeCloseTo(BASE_W, 1);
     expect(rider.climbPowerFactor).toBeCloseTo(1.6, 9);
     expect(rider.descentPowerFactor).toBeCloseTo(0.1, 9);
     expect(rider.climbThresholdPct).toBe(1);
@@ -25,7 +35,7 @@ describe("planner settings", () => {
   it("speed fallback inverts the physics model", () => {
     const s = PlannerSettingsSchema.parse({ pacingMode: "speed", flatSpeedKmh: 27 });
     const p = basePowerFromSettings(s);
-    const v = solveSpeedMs({ powerW: p, gradePct: 0, massKg: 84, cdA: s.cdA, crr: s.crr, rho: 1.225, drivetrainEff: 0.975 });
+    const v = solveSpeedMs({ powerW: p, gradePct: 0, massKg: 93, cdA: s.cdA, crr: s.crr, rho: 1.225, drivetrainEff: 0.975 });
     expect(v * 3.6).toBeCloseTo(27, 3);
   });
 
@@ -74,7 +84,7 @@ describe("planner → strategy (checkpoints, cutoffs, sleep, night)", () => {
     const old = { schemaVersion: 1, riderMassKg: 72, ftpW: 250, startLocal: "" };
     const s = PlannerSettingsSchema.parse(old);
     expect(s.checkpoints).toEqual([]);
-    expect(s.sleepMode).toBe("interval");
+    expect(s.sleepMode).toBe(DEFAULT_PLANNER_SETTINGS.sleepMode);
     expect(s.nightEnabled).toBe(true);
   });
 });
@@ -135,8 +145,9 @@ describe("per-route plans", () => {
 });
 
 describe("clock sleep settings", () => {
-  it("defaults stay on interval; clock params map to engine minutes and the event zone", () => {
-    expect(DEFAULT_PLANNER_SETTINGS.sleepMode).toBe("interval");
+  it("defaults to clock; clock params map to engine minutes and the event zone", () => {
+    expect(DEFAULT_PLANNER_SETTINGS.sleepMode).toBe("clock");
+    expect(toSimulationInputs(DEFAULT_PLANNER_SETTINGS).strategy.clockSleep).toMatchObject({ windowStartMin: 1380, wakeMin: 300, skipIfFinishWithinH: 0 });
     const s = PlannerSettingsSchema.parse({ sleepMode: "clock", timeZone: "Asia/Jakarta", clockSleepStart: "22:30", clockWake: "05:45" });
     const { strategy } = toSimulationInputs(s);
     expect(strategy.sleepMode).toBe("clock");
@@ -149,7 +160,7 @@ describe("clock sleep settings", () => {
       wakeMin: 345,
       minDurationMin: 180,
       maxDurationMin: 600,
-      skipIfFinishWithinH: 2,
+      skipIfFinishWithinH: 0,
     });
   });
 
@@ -163,5 +174,18 @@ describe("clock sleep settings", () => {
     expect(PlannerSettingsSchema.safeParse({ clockSleepStart: "24:00" }).success).toBe(false);
     expect(PlannerSettingsSchema.safeParse({ clockSleepStart: "" }).success).toBe(false);
     expect(PlannerSettingsSchema.safeParse({ clockWake: "6:30" }).success).toBe(false);
+  });
+});
+
+describe("mass", () => {
+  it("defaults: rider 82 + bike 11 + luggage 0 (placeholder); luggage adds to the total", () => {
+    expect(toSimulationInputs(DEFAULT_PLANNER_SETTINGS).rider.massKg).toBe(93);
+    expect(toSimulationInputs(PlannerSettingsSchema.parse({ luggageKg: 4.5 })).rider.massKg).toBe(97.5);
+    expect(PlannerSettingsSchema.safeParse({ luggageKg: -1 }).success).toBe(false);
+  });
+
+  it("old untouched mass defaults (70 + 14) are upgraded; edited values are kept", () => {
+    expect(upgradeOldMassDefaults({ riderMassKg: 70, bikeGearMassKg: 14 })).toEqual({ riderMassKg: 82, bikeGearMassKg: 11 });
+    expect(upgradeOldMassDefaults({ riderMassKg: 75, bikeGearMassKg: 14 })).toEqual({ riderMassKg: 75, bikeGearMassKg: 14 });
   });
 });

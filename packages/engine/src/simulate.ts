@@ -138,8 +138,10 @@ function runScenario(
   const cpTimes: ScenarioRun["checkpoints"] = new Map();
   const events = routeEvents(strategy);
   const plannedSleepOn = strategy.sleepMode === "planned" || strategy.sleepMode === "both";
+  // Clock mode without a start time can't know the local time: fall back to the interval rule.
+  const clockNoStart = strategy.sleepMode === "clock" && strategy.startEpochMs === undefined;
   const intervalOn =
-    (strategy.sleepMode === "interval" || strategy.sleepMode === "both") &&
+    (strategy.sleepMode === "interval" || strategy.sleepMode === "both" || clockNoStart) &&
     strategy.sleepAfterRidingHours > 0 &&
     strategy.sleepDurationMin > 0;
   // Events within 1 m of the start/finish count as start/finish (GPX distance is never exact).
@@ -318,7 +320,7 @@ export function simulate(
     warnings.push("Waktu start belum diisi: efek riding malam tidak dihitung.");
   }
   if (strategy.sleepMode === "clock" && strategy.startEpochMs === undefined) {
-    warnings.push("Mode tidur 'jam' butuh waktu start; tanpa itu tidak ada tidur yang dihitung.");
+    warnings.push("Mode tidur 'jam' butuh waktu start; sementara dipakai aturan interval (tiap N jam riding).");
   }
   if ((strategy.sleepMode === "planned" || strategy.sleepMode === "both") &&
       strategy.plannedSleeps.length === 0 && !strategy.checkpoints.some((c) => c.sleepMin > 0)) {

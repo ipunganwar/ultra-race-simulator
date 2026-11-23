@@ -35,9 +35,11 @@ export const PlannedSleepSettingSchema = z.object({
 /**
  * User-facing planner settings (what the web form edits and what gets persisted/exported).
  *
- * Defaults marked CALIBRATED come from `pnpm calibrate` on the owner's 3 recorded rides (217, 581, 499 km,
- * no power meter, 2025-12 … 2026-11), assuming rider+bike+gear 84 kg, CdA 0.32, Crr 0.0045 — see README
- * "Kalibrasi". Three rides is weak evidence; every value stays editable. Others are TYPICAL/PLACEHOLDER.
+ * Defaults marked CALIBRATED come from `pnpm calibrate` on the owner's recorded rides (218, 581, 499 km;
+ * the clock sleep values and the 93 kg check also use a 4th, hilly 233 km ride; no power meter,
+ * 2025-12 … 2026-11), assuming rider 82 + bike 11 kg = 93 kg (owner-reported; luggage unknown),
+ * CdA 0.32, Crr 0.0045 — see README "Kalibrasi". Four rides is weak evidence; every value stays editable.
+ * Others are TYPICAL/PLACEHOLDER.
  */
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const HHMM_OR_EMPTY = /^(([01]\d|2[0-3]):[0-5]\d)?$/;
@@ -45,9 +47,12 @@ const hhmmToMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.s
 
 export const PlannerSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
-  riderMassKg: z.number().min(30).max(200).default(70),
-  /** Bike + bags + water, kg. */
-  bikeGearMassKg: z.number().min(5).max(60).default(14),
+  /** Owner-reported: 82 kg. */
+  riderMassKg: z.number().min(30).max(200).default(82),
+  /** Bike only, kg (key kept for stored-settings compatibility; it used to mean bike + gear). Owner-reported: ~11 kg. */
+  bikeGearMassKg: z.number().min(5).max(60).default(11),
+  /** Bags, water, food, kg. PLACEHOLDER: unknown, default 0. */
+  luggageKg: z.number().min(0).max(60).default(0),
   cdA: z.number().min(0.15).max(0.8).default(0.32),
   crr: z.number().min(0.001).max(0.03).default(0.0045),
   /** "speed" (default; owner rides without a power meter) or "power": target = FTP × %. */
@@ -74,22 +79,23 @@ export const PlannerSettingsSchema = z.object({
   /** Climb/descent factors apply from ±this grade. CALIBRATED: 1. */
   gradeThresholdPct: z.number().min(0).max(10).default(1),
   /**
-   * "interval" stays the default: the clock model was not clearly better out-of-sample (3 rides, LOO;
-   * see README "Kalibrasi").
+   * "clock" is the default since the 4-ride leave-one-out test (mean |elapsed error| 11 % vs 22 % for the
+   * interval rule, sleep count right on 4/4 rides; see README "Kalibrasi"). Without a start time the
+   * engine falls back to the interval rule.
    */
-  sleepMode: z.enum(["interval", "planned", "both", "clock", "none"]).default("interval"),
-  /** Clock sleep: window opens at this local event time (HH:mm). CALIBRATED: 22:00. */
-  clockSleepStart: z.string().regex(HHMM, "Format jam HH:mm").default("22:00"),
+  sleepMode: z.enum(["interval", "planned", "both", "clock", "none"]).default("clock"),
+  /** Clock sleep: window opens at this local event time (HH:mm). CALIBRATED (4 rides): 23:00. */
+  clockSleepStart: z.string().regex(HHMM, "Format jam HH:mm").default("23:00"),
   /** Clock sleep: window length, hours. PLACEHOLDER (fixed at 4 during calibration). */
   clockWindowH: z.number().min(0.5).max(12).default(4),
   /** Clock sleep: minimum riding hours since start / last sleep. CALIBRATED: 6 (lowest value searched). */
   clockMinRidingH: z.number().min(0).max(48).default(6),
   /** Clock sleep safety: sleep anyway after this many hours awake. PLACEHOLDER (not identifiable from the rides). */
   clockMaxAwakeH: z.number().min(1).max(96).default(30),
-  /** Clock sleep: wake at this local time (HH:mm); empty = fixed sleepDurationMin. CALIBRATED: 06:30. */
-  clockWake: z.string().regex(HHMM_OR_EMPTY, "Format jam HH:mm atau kosong").default("06:30"),
-  /** Clock sleep: push on if the finish is within this many riding hours. CALIBRATED: 2. */
-  clockSkipIfFinishWithinH: z.number().min(0).max(24).default(2),
+  /** Clock sleep: wake at this local time (HH:mm); empty = fixed sleepDurationMin. CALIBRATED (4 rides): 05:00 = earliest value searched. */
+  clockWake: z.string().regex(HHMM_OR_EMPTY, "Format jam HH:mm atau kosong").default("05:00"),
+  /** Clock sleep: push on if the finish is within this many riding hours. CALIBRATED (4 rides): 0 (the 23:00 window already covers ride C). */
+  clockSkipIfFinishWithinH: z.number().min(0).max(24).default(0),
   /** Clock sleep duration clamp, minutes. PLACEHOLDER (fixed at 180–600 during calibration). */
   sleepMinDurationMin: z.number().min(0).max(1440).default(180),
   sleepMaxDurationMin: z.number().min(0).max(1440).default(600),
@@ -119,13 +125,24 @@ export type PlannerSettings = z.output<typeof PlannerSettingsSchema>;
 
 export const DEFAULT_PLANNER_SETTINGS: PlannerSettings = PlannerSettingsSchema.parse({});
 
+export const totalMassKg = (s: Pick<PlannerSettings, "riderMassKg" | "bikeGearMassKg" | "luggageKg">): number =>
+  s.riderMassKg + s.bikeGearMassKg + s.luggageKg;
+
+/**
+ * Stored settings that still carry the old, never-edited mass defaults (rider 70, bike+gear 14) get the
+ * owner-reported values (82 + 11). Anything the user changed is left alone.
+ */
+export function upgradeOldMassDefaults<T extends Pick<PlannerSettings, "riderMassKg" | "bikeGearMassKg">>(g: T): T {
+  return g.riderMassKg === 70 && g.bikeGearMassKg === 14 ? { ...g, riderMassKg: 82, bikeGearMassKg: 11 } : g;
+}
+
 /** Base (flat-road) power the planner will use, in watts. */
 export function basePowerFromSettings(s: PlannerSettings): number {
   if (s.pacingMode === "power") return (s.ftpW * s.targetPctFtp) / 100;
   // Speed fallback: invert the physics model on flat road at sea level, no wind.
   return powerForSpeedW(s.flatSpeedKmh / 3.6, {
     gradePct: 0,
-    massKg: s.riderMassKg + s.bikeGearMassKg,
+    massKg: totalMassKg(s),
     cdA: s.cdA,
     crr: s.crr,
     rho: RHO_SEA_LEVEL,
@@ -165,7 +182,7 @@ export const defaultRoutePlan = (timeZone: string = hostTimeZone()): RoutePlan =
 
 /** True if the plan carries anything the user entered (not just defaults). */
 export function planHasContent(p: RoutePlan): boolean {
-  return p.checkpoints.length > 0 || p.plannedSleeps.length > 0 || p.startLocal !== "" || p.sleepMode !== "interval";
+  return p.checkpoints.length > 0 || p.plannedSleeps.length > 0 || p.startLocal !== "" || p.sleepMode !== DEFAULT_PLANNER_SETTINGS.sleepMode;
 }
 
 /**
@@ -239,7 +256,7 @@ export function toSimulationInputs(
 
   return {
     rider: {
-      massKg: s.riderMassKg + s.bikeGearMassKg,
+      massKg: totalMassKg(s),
       basePowerW: Math.max(30, basePowerFromSettings(s)),
       cdA: s.cdA,
       crr: s.crr,
