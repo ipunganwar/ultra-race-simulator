@@ -309,11 +309,11 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
     flatSpeedKmh: flatSpeedKmh ?? Math.round(d.flatSpeedKmh * k * 10) / 10,
     // Manual rate is the user's own number: do not divide by the level factor.
     stopMinPer100Km: stopMinPer100Km ?? Math.round(stopBase / k),
-    // 0 hours = no sleep at all. Do not use a 0-minute clock sleep (that would still run the 30 h rule).
+    // 0 hours = no sleep at all (sleepMode "none"). Leave duration and clock fields at defaults
+    // so a later switch to clock mode in Lengkap does not inherit 0-minute sleeps or gas-terus overrides.
     sleepMode: noSleep ? "none" : "clock",
   };
   if (input.massKg !== undefined) s.riderMassKg = input.massKg;
-  // sleepHours 0: leave clock/interval fields at defaults; sleepMode "none" disables them in simulate.ts.
   if (!noSleep && input.restStyle === "gas-terus") {
     const dur = sleepHours === undefined ? PUSH_ON_SLEEP_MIN : fixedSleepMin(sleepHours);
     Object.assign(s, {
@@ -325,7 +325,7 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
       // Only pin the max clamp when the user picked a length; leave the default (600) for the 180 min placeholder.
       ...(sleepHours === undefined ? {} : { sleepMaxDurationMin: dur }),
     });
-  } else if (sleepHours !== undefined) {
+  } else if (!noSleep && sleepHours !== undefined) {
     // Clock window still opens at night, but wake is a fixed duration (same mapping gas-terus uses).
     const dur = fixedSleepMin(sleepHours);
     Object.assign(s, {

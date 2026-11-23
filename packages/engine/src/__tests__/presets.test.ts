@@ -397,6 +397,23 @@ describe("beginner presets", () => {
     }
   });
 
+  it("sleepHours 0 keeps sleep duration and clock fields at planner defaults for every rest style", () => {
+    const d = DEFAULT_PLANNER_SETTINGS;
+    const fields = [
+      "sleepDurationMin",
+      "sleepMinDurationMin",
+      "sleepMaxDurationMin",
+      "clockWake",
+      "clockMinRidingH",
+      "clockMaxAwakeH",
+    ] as const;
+    for (const restStyle of REST_STYLES) {
+      const r = beginnerPreset({ level: "sedang", restStyle, sleepHours: 0 });
+      expect(r.settings.sleepMode).toBe("none");
+      for (const key of fields) expect(r.settings[key], `${restStyle} ${key}`).toBe(d[key]);
+    }
+  });
+
   it("sleepHours 0 leaves short-stop time unchanged vs the same input with sleep", () => {
     for (const restStyle of REST_STYLES) {
       const none = beginnerPreset({ level: "sedang", restStyle, sleepHours: 0 });
