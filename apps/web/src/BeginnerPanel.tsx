@@ -12,6 +12,7 @@ import {
   type PresetResult,
   type RestStyle,
 } from "@urs/engine";
+import { ConfidenceBadge, ROUGH_HINT, isRough } from "./ConfidenceBadge";
 
 const LEVEL_LABELS: Record<PresetLevel, { title: string; hint: string }> = {
   santai: { title: "Santai", hint: "lebih pelan, banyak menikmati jalan" },
@@ -23,6 +24,13 @@ const REST_LABELS: Record<RestStyle, { title: string; hint: string }> = {
   "gas-terus": { title: "Gas terus", hint: "tidur hanya kalau sudah melek sangat lama" },
   "sering-berhenti": { title: "Berhenti sering", hint: "banyak istirahat pendek" },
 };
+
+/** Level × rest-style combos the engine marks as calibrated (asked from the engine, never hard-coded). */
+const CALIBRATED_COMBOS: string = PRESET_LEVELS.flatMap((level) =>
+  REST_STYLES.filter((restStyle) => beginnerPreset({ level, restStyle }).meta.confidence === "dikalibrasi").map(
+    (restStyle) => `${LEVEL_LABELS[level].title} + ${REST_LABELS[restStyle].title}`,
+  ),
+).join(", ");
 
 /**
  * Fields the beginner preset must NOT touch: the route plan (checkpoints, planned sleeps, start, event
@@ -145,8 +153,9 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           {PRESET_LEVELS.map((l) => (
             <label key={l} className="choice">
               <input type="radio" name={`${ids}-level`} value={l} checked={level === l} onChange={() => setLevel(l)} />
-              <span>
-                {LEVEL_LABELS[l].title} <small className="hint">· {LEVEL_LABELS[l].hint}</small>
+              <span className="choice-text">
+                {LEVEL_LABELS[l].title}
+                <small className="hint choice-hint">{LEVEL_LABELS[l].hint}</small>
               </span>
             </label>
           ))}
@@ -159,8 +168,9 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           {REST_STYLES.map((r) => (
             <label key={r} className="choice">
               <input type="radio" name={`${ids}-rest`} value={r} checked={restStyle === r} onChange={() => setRestStyle(r)} />
-              <span>
-                {REST_LABELS[r].title} <small className="hint">· {REST_LABELS[r].hint}</small>
+              <span className="choice-text">
+                {REST_LABELS[r].title}
+                <small className="hint choice-hint">{REST_LABELS[r].hint}</small>
               </span>
             </label>
           ))}
@@ -192,11 +202,14 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
       {"preset" in preview && (
         <div className="q" data-testid="beginner-preview">
           <p>
-            Tingkat keyakinan:{" "}
-            <span className={preview.preset.meta.confidence === "dikalibrasi" ? "badge ok" : "badge rough"} data-testid="beginner-confidence">
-              {preview.preset.meta.confidence}
-            </span>
+            Tingkat keyakinan: <ConfidenceBadge confidence={preview.preset.meta.confidence} hintId={`${ids}-rough`} testId="beginner-confidence" />
           </p>
+          {isRough(preview.preset.meta.confidence) && (
+            <p id={`${ids}-rough`} className="confidence-hint" data-testid="beginner-rough-hint">
+              {ROUGH_HINT}
+              {CALIBRATED_COMBOS && ` Kombinasi yang sudah dikalibrasi: ${CALIBRATED_COMBOS}.`}
+            </p>
+          )}
           {(preview.preset.meta.notes.length > 0 || preview.preset.meta.sources.length > 0) && (
             <details>
               <summary>Dari mana angkanya?</summary>
@@ -214,9 +227,21 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
       )}
 
       <div className="row">
-        <button type="button" className="primary" onClick={onApply} disabled={Boolean(massError)} data-testid="beginner-apply">
+        <button
+          type="button"
+          className="primary"
+          onClick={onApply}
+          disabled={Boolean(massError)}
+          aria-describedby={massError ? `${ids}-apply-why` : undefined}
+          data-testid="beginner-apply"
+        >
           Pakai pilihan ini
         </button>
+        {massError && (
+          <small id={`${ids}-apply-why`} className="err inline" data-testid="beginner-apply-reason">
+            Perbaiki berat badan dulu.
+          </small>
+        )}
         <p className="hint" aria-live="polite" data-testid="beginner-status">
           {status}
         </p>

@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { startInFullMode } from "./helpers";
 
+// A duration: "3j 05m", or "21m" under an hour.
+const DUR = String.raw`(?:\d+j \d{2}m|\d{1,2}m)`;
 const GPX = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
 
 test("result summary: finish ETA, range bar, zero parts hidden, plain-language method, fits 375px", async ({ page }) => {
@@ -26,7 +28,12 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
 
   // Range bar has a readable name with all three numbers.
   const track = page.getByTestId("range").getByRole("img");
-  await expect(track).toHaveAttribute("aria-label", /Paling cepat \d+j \d{2}m, perkiraan utama \d+j \d{2}m, paling lambat \d+j \d{2}m/);
+  await expect(track).toHaveAttribute("aria-label", new RegExp(`Paling cepat ${DUR}, perkiraan utama ${DUR}, paling lambat ${DUR}`));
+
+  // Copy from UI/UX: hero label and the base scenario is called "Perkiraan".
+  await expect(page.locator(".hero-label")).toContainText("Perkiraan total waktu");
+  await expect(page.getByTestId("scenario-base")).toContainText("Perkiraan");
+  await expect(page.getByTestId("finish-base")).toHaveCount(0);
 
   // Indonesian labels only; old English column names gone.
   await expect(page.getByTestId("scenarios")).not.toContainText("Moving");
@@ -42,6 +49,11 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   await expect(page.getByTestId("finish-eta")).toContainText("Des");
   await expect(page.getByTestId("finish-eta")).toContainText("Asia/Jakarta");
   await expect(page.getByTestId("sun-at-start").getByRole("listitem")).toHaveCount(2);
+  // Sun chips live in the hero; every scenario card and both range ends get their own finish clock.
+  await expect(page.locator(".hero").getByTestId("sun-at-start")).toBeVisible();
+  for (const k of ["optimistic", "base", "conservative"]) await expect(page.getByTestId(`finish-${k}`)).toContainText(/Finish .*Des/);
+  await expect(page.getByTestId("range").locator(".range-finish")).toHaveCount(2);
+  await expect(track).toHaveAttribute("aria-label", /Finish antara .*Des.* dan .*Des/);
 
   // Methodology is collapsed; the ±% come from the engine defaults (5 % power, 25 % stops).
   const method = page.getByTestId("method");
@@ -54,6 +66,18 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   // 375px: the result section itself never scrolls sideways.
   const overflow = await result.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+
+  // Desktop (1280): the right range label ("konservatif") sits fully inside the range, right-aligned.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const fit = await page.getByTestId("range").evaluate((fig) => {
+    const end = fig.querySelector(".range-end.end");
+    if (!end) return null;
+    const f = fig.getBoundingClientRect();
+    const e = end.getBoundingClientRect();
+    return { inside: e.right <= f.right + 0.5, clipped: end.scrollWidth > end.clientWidth, align: getComputedStyle(end).textAlign };
+  });
+  expect(fit).toEqual({ inside: true, clipped: false, align: "right" });
+  expect(await result.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 
   expect(consoleErrors).toEqual([]);
 });

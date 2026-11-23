@@ -162,7 +162,7 @@ interface Props {
   onImportCsv: (text: string) => Promise<CsvImportResult>;
   /** Label of the route this plan belongs to, or null when no route is open. */
   routeName: string | null;
-  /** Export/import controls rendered inside the closed-by-default Lanjutan panel. */
+  /** Export/import controls rendered inside the closed-by-default "Pengaturan kalibrasi & ekspor" panel. */
   advancedExtra?: ReactNode;
 }
 
@@ -376,7 +376,7 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
       </fieldset>
 
       <details className="settings" data-testid="advanced-settings">
-        <summary>Lanjutan</summary>
+        <summary>Pengaturan kalibrasi &amp; ekspor</summary>
         <p className="hint">Nilai di sini tetap dipakai meskipun panel ditutup. Untuk kalibrasi CdA, fatigue, stop, dan riding malam.</p>
         <div className="grid">
           {RIDER_ADVANCED_FIELDS.map(numField)}

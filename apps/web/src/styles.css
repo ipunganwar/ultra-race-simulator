@@ -80,7 +80,12 @@ details.settings > summary {
 .beginner .q { border: 0; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
 .beginner .q-title { font-weight: 600; margin: 0; padding: 0; font-size: 15px; }
 .beginner .choices { display: grid; gap: 0.35rem; }
-.beginner label.choice { flex-direction: row; align-items: center; gap: 8px; min-height: 32px; }
+.beginner label.choice { flex-direction: row; align-items: flex-start; gap: 8px; min-height: 32px; }
+.beginner label.choice input { margin-top: 3px; }
+.choice-text { display: grid; gap: 1px; min-width: 0; }
+.choice-hint { display: block; }
+.err.inline { display: inline-block; font-size: 13px; }
+.confidence-hint { margin: 0; font-size: 13px; line-height: 1.45; border-left: 3px solid #b45309; padding-left: 0.6rem; max-width: 42rem; }
 .beginner input[type="number"], .beginner input[type="datetime-local"] { max-width: 16rem; }
 .beginner .row p { margin: 0; }
 .badge { display: inline-block; border-radius: 999px; padding: 1px 10px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; }
@@ -96,13 +101,23 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .muted { opacity: 0.8; }
 .hero { border: 1px solid #8884; border-radius: 12px; padding: 0.9rem 1rem; display: grid; gap: 0.25rem; }
 .hero p { margin: 0; }
-.hero-label { font-size: 14px; opacity: 0.8; }
+.hero-label { font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.hero-label > span:first-child { opacity: 0.8; }
+.hero-summary { display: grid; gap: 0.25rem; }
+.hero .chips { margin-top: 0.3rem; }
+.hero .confidence-hint { margin-top: 0.4rem; }
+.num, .range-end, .scenario-total, .parts dd { font-variant-numeric: tabular-nums; }
 .hero-time { font-size: clamp(2.25rem, 9vw, 3.25rem); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .hero-finish { font-size: 1.05rem; }
 .range { margin: 0; display: grid; gap: 0.35rem; }
-.range-track { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #16a34a, #eab308 50%, #dc2626); }
+/* Neutral track + one band from the optimistic to the conservative end (= full width here). Labels carry the meaning, not colour.
+   The track is inset by half the marker so the marker never pokes out at 0 % / 100 %. */
+.range-track { position: relative; height: 10px; margin-inline: 9px; border-radius: 999px; background: #8883; }
+.range-band { position: absolute; inset: 0; border-radius: inherit; background: #2563eb; }
 .range-marker { position: absolute; top: 50%; width: 18px; height: 18px; border-radius: 50%; background: Canvas; border: 3px solid CanvasText; transform: translate(-50%, -50%); }
-.range-ends { display: flex; justify-content: space-between; gap: 0.5rem; font-variant-numeric: tabular-nums; }
+.range-ends { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; }
+.range-end { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.range-end.end { text-align: right; justify-items: end; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; }
 .chip { border: 1px solid #8886; border-radius: 999px; padding: 2px 10px; font-size: 13px; }
 .sub-title { margin: 0.25rem 0 0; font-size: 1rem; }
@@ -111,6 +126,7 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .scenario.main { border-color: #2563eb; border-width: 2px; }
 .scenario-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; font-variant-numeric: tabular-nums; }
 .scenario-head b { font-size: 1.15rem; }
+.scenario-total { display: grid; justify-items: end; text-align: right; min-width: 0; }
 .stack { display: flex; height: 10px; border-radius: 999px; overflow: hidden; min-width: 8px; }
 .seg { min-width: 2px; }
 .seg.ride, .dot.ride { background: #2563eb; }

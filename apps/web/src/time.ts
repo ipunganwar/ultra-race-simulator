@@ -1,5 +1,6 @@
 import { hostTimeZone, zonedLocalToEpoch } from "@urs/engine";
 
+/** Duration as "3j 05m", or "21m" when under an hour. */
 export function fmtDuration(s: number): string {
   if (!Number.isFinite(s)) return "-";
   const sign = s < 0 ? "−" : "";
@@ -10,7 +11,8 @@ export function fmtDuration(s: number): string {
     h += 1;
     m = 0;
   }
-  return `${sign}${h}j ${String(m).padStart(2, "0")}m`;
+  // Under an hour: "21m" instead of "0j 21m".
+  return h === 0 ? `${sign}${m}m` : `${sign}${h}j ${String(m).padStart(2, "0")}m`;
 }
 
 const fmts = new Map<string, { clock: Intl.DateTimeFormat; time: Intl.DateTimeFormat }>();

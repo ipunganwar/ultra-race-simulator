@@ -1,5 +1,6 @@
 import { useId } from "react";
-import type { ScenarioName } from "@urs/engine";
+import type { PresetMeta, ScenarioName } from "@urs/engine";
+import { ConfidenceBadge, ROUGH_HINT, isRough } from "./ConfidenceBadge";
 import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import type { RunOutput } from "./sim.worker";
 import { fmtClock, fmtDuration, makeWhen, zoneOf } from "./time";
@@ -15,7 +16,7 @@ interface Props {
   scenarioPowerPct: number;
   scenarioStopPct: number;
   /** Engine `meta.confidence` of the beginner preset, or null when not in Pemula / settings were edited. */
-  confidence: string | null;
+  confidence: PresetMeta["confidence"] | null;
 }
 
 const pct = (part: number, whole: number): number => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
@@ -26,7 +27,10 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
   const base = out.scenarios.base;
   const opt = out.scenarios.optimistic;
   const cons = out.scenarios.conservative;
-  const finish = startLocal ? makeWhen(startLocal, timeZone)(base.totalTimeS) : null;
+  // Finish clock per scenario in the event zone; null without a start time (nothing extra is shown then).
+  const when = startLocal ? makeWhen(startLocal, timeZone) : null;
+  const finishOf = (k: ScenarioName): string | null => (when ? when(out.scenarios[k].totalTimeS) : null);
+  const finish = finishOf("base");
   // Range bar: optimistic … conservative, base marker in between.
   const span = cons.totalTimeS - opt.totalTimeS;
   const basePos = span > 0 ? pct(base.totalTimeS - opt.totalTimeS, span) : 50;
@@ -43,24 +47,34 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
       </p>
 
       <div className="hero">
-        <p className="hero-label">Perkiraan waktu tempuh</p>
-        <p className="hero-time" data-testid="hero-total">
-          {fmtDuration(base.totalTimeS)}
+        <p className="hero-label">
+          <span>Perkiraan total waktu</span>
+          {confidence && <ConfidenceBadge confidence={confidence} hintId={`${ids}-rough`} testId="result-confidence" />}
         </p>
-        {finish ? (
-          <p className="hero-finish" data-testid="finish-eta">
-            Finish sekitar <b>{finish}</b> <span className="muted">({tz})</span>
+        <div className="hero-summary" aria-live="polite" aria-atomic="true">
+          <p className="hero-time" data-testid="hero-total">
+            {fmtDuration(base.totalTimeS)}
           </p>
-        ) : (
-          <p className="muted" data-testid="finish-eta-missing">
-            Isi waktu start untuk melihat perkiraan jam finish.
-          </p>
+          {finish ? (
+            <p className="hero-finish" data-testid="finish-eta">
+              Finish sekitar <b>{finish}</b> <span className="muted">({tz})</span>
+            </p>
+          ) : (
+            <p className="muted" data-testid="finish-eta-missing">
+              Isi waktu start untuk melihat perkiraan jam finish.
+            </p>
+          )}
+        </div>
+        {out.sunAtStart && (
+          <ul className="chips" data-testid="sun-at-start" aria-label={`Matahari di lokasi start, jam ${tz}`}>
+            <li className="chip">Terbit {fmtClock(out.sunAtStart.sunriseMs, timeZone)}</li>
+            <li className="chip">Terbenam {fmtClock(out.sunAtStart.sunsetMs, timeZone)}</li>
+            {out.sunAtStart.polar && <li className="chip">Polar: {out.sunAtStart.polar}</li>}
+          </ul>
         )}
-        {confidence && (
-          <p>
-            <span className={confidence === "dikalibrasi" ? "badge ok" : "badge rough"} data-testid="result-confidence">
-              {confidence}
-            </span>
+        {confidence && isRough(confidence) && (
+          <p id={`${ids}-rough`} className="confidence-hint" data-testid="result-rough-hint">
+            {ROUGH_HINT}
           </p>
         )}
       </div>
@@ -70,27 +84,19 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
         <div
           className="range-track"
           role="img"
-          aria-label={`Paling cepat ${fmtDuration(opt.totalTimeS)}, perkiraan utama ${fmtDuration(base.totalTimeS)}, paling lambat ${fmtDuration(cons.totalTimeS)}`}
+          aria-label={
+            `Paling cepat ${fmtDuration(opt.totalTimeS)}, perkiraan utama ${fmtDuration(base.totalTimeS)}, paling lambat ${fmtDuration(cons.totalTimeS)}` +
+            (when ? `. Finish antara ${finishOf("optimistic") ?? ""} dan ${finishOf("conservative") ?? ""}` : "")
+          }
         >
+          <span className="range-band" />
           <span className="range-marker" style={{ left: `${basePos}%` }} />
         </div>
         <div className="range-ends" aria-hidden="true">
-          <span>
-            {fmtDuration(opt.totalTimeS)} <small className="muted">{SCENARIO_LABELS.optimistic.toLowerCase()}</small>
-          </span>
-          <span>
-            {fmtDuration(cons.totalTimeS)} <small className="muted">{SCENARIO_LABELS.conservative.toLowerCase()}</small>
-          </span>
+          <RangeEnd label={SCENARIO_LABELS.optimistic} total={opt.totalTimeS} finish={finishOf("optimistic")} />
+          <RangeEnd label={SCENARIO_LABELS.conservative} total={cons.totalTimeS} finish={finishOf("conservative")} end />
         </div>
       </figure>
-
-      {out.sunAtStart && (
-        <ul className="chips" data-testid="sun-at-start" aria-label={`Matahari di lokasi start, jam ${tz}`}>
-          <li className="chip">Terbit {fmtClock(out.sunAtStart.sunriseMs, timeZone)}</li>
-          <li className="chip">Terbenam {fmtClock(out.sunAtStart.sunsetMs, timeZone)}</li>
-          {out.sunAtStart.polar && <li className="chip">Polar: {out.sunAtStart.polar}</li>}
-        </ul>
-      )}
 
       {promoted.length > 0 && (
         <div className="warn" role="status" data-testid="model-warnings">
@@ -105,7 +111,7 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
       <h3 className="sub-title">Rincian per skenario</h3>
       <ul className="scenario-list" data-testid="scenarios">
         {SCENARIOS.map((k) => (
-          <ScenarioCard key={k} name={k} s={out.scenarios[k]} longest={longest} />
+          <ScenarioCard key={k} name={k} s={out.scenarios[k]} longest={longest} finish={finishOf(k)} />
         ))}
       </ul>
       <p className="legend muted" aria-hidden="true">
@@ -128,7 +134,7 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
         <summary>Cara hitung</summary>
         <ul>
           <li>
-            <b>{SCENARIO_LABELS.base}</b> memakai pengaturan kamu apa adanya. Inilah angka besar di atas.
+            Skenario <b>{SCENARIO_LABELS.base}</b> memakai pengaturan kamu apa adanya. Inilah angka besar di atas.
           </li>
           <li>
             <b>{SCENARIO_LABELS.optimistic}</b>: tenaga {scenarioPowerPct}% lebih kuat, dan waktu berhenti serta tidur {scenarioStopPct}% lebih singkat.
@@ -144,12 +150,32 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
   );
 }
 
-function ScenarioCard({ name, s, longest }: { name: ScenarioName; s: RunOutput["scenarios"][ScenarioName]; longest: number }) {
+function RangeEnd({ label, total, finish, end = false }: { label: string; total: number; finish: string | null; end?: boolean }) {
+  return (
+    <span className={end ? "range-end end" : "range-end"}>
+      <span>
+        <b className="num">{fmtDuration(total)}</b> <small className="muted">{label.toLowerCase()}</small>
+      </span>
+      {finish && <small className="muted range-finish">Finish {finish}</small>}
+    </span>
+  );
+}
+
+function ScenarioCard({ name, s, longest, finish }: { name: ScenarioName; s: RunOutput["scenarios"][ScenarioName]; longest: number; finish: string | null }) {
   return (
     <li className={name === "base" ? "scenario main" : "scenario"} data-testid={`scenario-${name}`}>
       <div className="scenario-head">
         <span>{SCENARIO_LABELS[name]}</span>
-        <b data-testid={`total-${name}`}>{fmtDuration(s.totalTimeS)}</b>
+        <span className="scenario-total">
+          <b className="num" data-testid={`total-${name}`}>
+            {fmtDuration(s.totalTimeS)}
+          </b>
+          {finish && (
+            <small className="muted" data-testid={`finish-${name}`}>
+              Finish {finish}
+            </small>
+          )}
+        </span>
       </div>
       <div className="stack" aria-hidden="true" style={{ width: `${pct(s.totalTimeS, longest)}%` }}>
         <span className="seg ride" style={{ flexGrow: s.movingTimeS }} />

@@ -74,7 +74,7 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
           ))}
         </tbody>
       </table>
-      <p className="hint">Status per skenario (Optimistis / Dasar / Konservatif). "Tipis" = sisa waktu di bawah margin cutoff.</p>
+      <p className="hint">Status per skenario ({SCENARIOS.map((s) => SCENARIO_LABELS[s]).join(" / ")}). "Tipis" = sisa waktu di bawah margin cutoff.</p>
     </section>
   );
 }

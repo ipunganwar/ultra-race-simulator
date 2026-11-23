@@ -26,7 +26,7 @@ test("clock sleep mode (default): interval fallback without a start, local windo
   await expect(page.locator('select[name="sleepMode"]')).toHaveValue("clock");
   await expect(page.locator('input[name="clockSleepStart"]')).toHaveValue("23:00");
   await expect(page.locator('input[name="clockWake"]')).toHaveValue("05:00");
-  // No start time → interval fallback (fields shown under Lanjutan, hint). 60 km at 10 km/h ≈ 6+ h riding: set 2 h → 2+ sleeps.
+  // No start time → interval fallback (fields under "Pengaturan kalibrasi & ekspor", hint). 60 km at 10 km/h ≈ 6+ h riding: set 2 h → 2+ sleeps.
   await expect(page.getByTestId("clock-needs-start")).toBeVisible();
   await page.getByTestId("advanced-settings").locator("summary").click();
   await page.locator('input[name="sleepAfterRidingHours"]').fill("2");

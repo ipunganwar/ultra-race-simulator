@@ -33,7 +33,7 @@ test("confirm before overwriting waypoints and settings import; reject oversized
   await page.getByRole("button", { name: /Ambil dari waypoint GPX\/FIT \(3\)/ }).click();
   await expect(rows.nth(0).locator('input[name="cp-name"]')).toHaveValue("CP1 Bogor");
 
-  // Export/import live under Lanjutan (closed by default).
+  // Export/import live under "Pengaturan kalibrasi & ekspor" (closed by default).
   await page.getByTestId("advanced-settings").locator("summary").click();
 
   // Export current settings (flatSpeed still default), then change the field.

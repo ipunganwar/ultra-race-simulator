@@ -80,7 +80,9 @@ const UiPrefsSchema = z.object({
     .object({
       level: z.enum(PRESET_LEVELS),
       restStyle: z.enum(REST_STYLES),
-      massKg: z.number().optional(),
+      // Same range as the engine (imported, never copied). An out-of-range value is dropped on load
+      // (falls back to the saved rider mass) instead of discarding the whole prefs object.
+      massKg: PlannerSettingsSchema.shape.riderMassKg.unwrap().optional().catch(undefined),
     })
     .nullable(),
 });

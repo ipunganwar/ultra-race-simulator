@@ -34,7 +34,7 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
 
   // Worker round-trip produced scenario totals.
   const base = page.getByTestId("total-base");
-  await expect(base).toHaveText(/\d+j \d{2}m/);
+  await expect(base).toHaveText(/^(?:\d+j \d{2}m|\d{1,2}m)$/);
   await expect(page.getByTestId("result")).toContainText("30.0 km");
   await expect(page.getByTestId("empty-state")).toHaveCount(0);
   await expect(page.getByTestId("start-needed")).toBeVisible();
@@ -78,7 +78,7 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
 
   // Reload: settings (localStorage) and route (IndexedDB) are restored.
   await page.reload();
-  await expect(page.getByTestId("total-base")).toHaveText(/\d+j \d{2}m/);
+  await expect(page.getByTestId("total-base")).toHaveText(/^(?:\d+j \d{2}m|\d{1,2}m)$/);
   await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("28");
 
   test.info().annotations.push({ type: "console-errors", description: consoleErrors.join(" | ") || "none" });
