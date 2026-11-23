@@ -6,12 +6,15 @@ import {
   buildRoute,
   parseGpx,
   simulate,
+  snapWaypointsToRoute,
   toSimulationInputs,
+  type CheckpointResult,
   type DistanceMark,
   type PlannerSettingsInput,
   type Route,
   type ScenarioName,
   type ScenarioResult,
+  type SunTimes,
 } from "@urs/engine";
 
 export interface Profile {
@@ -19,17 +22,28 @@ export interface Profile {
   ele: number[];
   speedKmh: number[];
   powerW: number[];
+  night: boolean[];
+}
+
+export interface WaypointCheckpoint {
+  name: string;
+  km: number;
+  offsetM: number;
 }
 
 export interface RunOutput {
   name?: string;
   pointCount: number;
-  waypointCount: number;
   distanceM: number;
   ascentM: number;
   basePowerW: number;
   scenarios: Record<ScenarioName, ScenarioResult>;
   marks: DistanceMark[];
+  checkpoints: CheckpointResult[];
+  sunAtStart?: SunTimes;
+  /** GPX waypoints snapped to the route — offered to the user as checkpoints. */
+  waypointCheckpoints: WaypointCheckpoint[];
+  skippedWaypoints: { name: string; offsetM: number }[];
   warnings: string[];
   /** Route line as [lon, lat] pairs, downsampled for the map. */
   track: [number, number][];
@@ -40,35 +54,46 @@ export interface RunOutput {
 const MAX_CHART_POINTS = 3000;
 const MAX_TRACK_POINTS = 5000;
 
+interface Cached {
+  xml: string;
+  route: Route;
+  name?: string;
+  pointCount: number;
+  warnings: string[];
+  waypointCheckpoints: WaypointCheckpoint[];
+  skippedWaypoints: { name: string; offsetM: number }[];
+}
 // Cache the parsed route: settings change far more often than the GPX.
-let cache: { xml: string; route: Route; name?: string; pointCount: number; waypointCount: number; warnings: string[] } | null =
-  null;
+let cache: Cached | null = null;
 
-function routeFor(xml: string) {
+function routeFor(xml: string): Cached {
   if (cache?.xml === xml) return cache;
   const gpx = parseGpx(xml);
   const route = buildRoute(gpx.points);
-  cache = {
+  const snap = snapWaypointsToRoute(route, gpx.waypoints);
+  const next: Cached = {
     xml,
     route,
     pointCount: gpx.points.length,
-    waypointCount: gpx.waypoints.length,
-    warnings: [...gpx.warnings, ...route.warnings],
+    warnings: [...gpx.warnings],
+    waypointCheckpoints: snap.snapped.map((s) => ({ name: s.name, km: Math.round(s.distM / 100) / 10, offsetM: s.offsetM })),
+    skippedWaypoints: snap.skipped,
   };
-  if (gpx.name !== undefined) cache.name = gpx.name;
-  return cache;
+  if (gpx.name !== undefined) next.name = gpx.name;
+  cache = next;
+  return next;
 }
 
 const api = {
   run(xml: string, settingsInput: PlannerSettingsInput): RunOutput {
     const settings = PlannerSettingsSchema.parse(settingsInput);
     const c = routeFor(xml);
-    const { rider, strategy } = toSimulationInputs(settings);
+    const { rider, strategy, warnings } = toSimulationInputs(settings);
     const sim = simulate(c.route, rider, strategy, { markEveryM: 10_000 });
 
     const segs = sim.segments;
     const chartStep = Math.max(1, Math.ceil(segs.length / MAX_CHART_POINTS));
-    const profile: Profile = { km: [], ele: [], speedKmh: [], powerW: [] };
+    const profile: Profile = { km: [], ele: [], speedKmh: [], powerW: [], night: [] };
     for (let i = 0; i < segs.length; i += chartStep) {
       const s = segs[i];
       if (!s) continue;
@@ -76,6 +101,7 @@ const api = {
       profile.ele.push(s.eleM);
       profile.speedKmh.push(s.speedKmh);
       profile.powerW.push(s.powerW);
+      profile.night.push(s.night);
     }
     const trackStep = Math.max(1, Math.ceil(segs.length / MAX_TRACK_POINTS));
     const track: [number, number][] = [];
@@ -83,21 +109,23 @@ const api = {
       const s = segs[i];
       if (s) track.push([s.lon, s.lat]);
     }
-    const last = segs[segs.length - 1];
-    if (last) track.push([last.lon, last.lat]);
+    if (c.route.endLat !== undefined && c.route.endLon !== undefined) track.push([c.route.endLon, c.route.endLat]);
 
     const out: RunOutput = {
       pointCount: c.pointCount,
-      waypointCount: c.waypointCount,
       distanceM: sim.distanceM,
       ascentM: sim.ascentM,
       basePowerW: basePowerFromSettings(settings),
       scenarios: sim.scenarios,
       marks: sim.marks,
-      warnings: c.warnings,
+      checkpoints: sim.checkpoints,
+      waypointCheckpoints: c.waypointCheckpoints,
+      skippedWaypoints: c.skippedWaypoints,
+      warnings: [...c.warnings, ...warnings, ...sim.warnings],
       track,
       profile,
     };
+    if (sim.sunAtStart) out.sunAtStart = sim.sunAtStart;
     if (c.name !== undefined) out.name = c.name;
     return out;
   },

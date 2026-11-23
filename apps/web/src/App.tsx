@@ -1,6 +1,8 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type { PlannerSettings, ScenarioName } from "@urs/engine";
-import { ArrivalTable, fmtDuration } from "./ArrivalTable";
+import { ArrivalTable } from "./ArrivalTable";
+import { CheckpointResults } from "./CheckpointResults";
+import { fmtClock, fmtDuration } from "./time";
 import { SettingsForm } from "./SettingsForm";
 import { getSim } from "./simClient";
 import type { RunOutput } from "./sim.worker";
@@ -110,7 +112,12 @@ export function App() {
         )}
       </section>
 
-      <SettingsForm value={settings} onValidChange={setSettings} />
+      <SettingsForm
+        value={settings}
+        onValidChange={setSettings}
+        waypointCheckpoints={out?.waypointCheckpoints ?? []}
+        skippedWaypoints={out?.skippedWaypoints ?? []}
+      />
       <div className="row">
         <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
           Export settings (JSON)
@@ -131,6 +138,12 @@ export function App() {
           <p>
             {(out.distanceM / 1000).toFixed(1)} km · ascent {Math.round(out.ascentM)} m · base power {Math.round(out.basePowerW)} W · {out.pointCount} titik
           </p>
+          {out.sunAtStart && (
+            <p className="hint" data-testid="sun-at-start">
+              Di lokasi start: matahari terbit {fmtClock(out.sunAtStart.sunriseMs)}, terbenam {fmtClock(out.sunAtStart.sunsetMs)}
+              {out.sunAtStart.polar ? ` (polar ${out.sunAtStart.polar})` : ""} — jam lokal browser.
+            </p>
+          )}
           <table className="num" data-testid="scenarios">
             <thead>
               <tr>
@@ -138,6 +151,7 @@ export function App() {
                 <th>Moving</th>
                 <th>Stop</th>
                 <th>Tidur</th>
+                <th>Riding malam</th>
                 <th>Total</th>
               </tr>
             </thead>
@@ -152,6 +166,7 @@ export function App() {
                     <td>
                       {fmtDuration(s.sleepTimeS)} ({s.sleepCount}×)
                     </td>
+                    <td>{fmtDuration(s.nightMovingS)}</td>
                     <td data-testid={`total-${k}`}>
                       <b>{fmtDuration(s.totalTimeS)}</b>
                     </td>
@@ -174,6 +189,7 @@ export function App() {
             <RouteMap track={out.track} />
             <ElevationChart profile={out.profile} />
           </Suspense>
+          <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} />
           <ArrivalTable marks={out.marks} startLocal={settings.startLocal} />
         </section>
       )}

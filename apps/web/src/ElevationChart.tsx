@@ -14,6 +14,10 @@ export function ElevationChart({ profile }: Props) {
   useEffect(() => {
     const node = el.current;
     if (!node || profile.km.length < 2) return;
+    // Night shading: a filled band at the top of the elevation scale wherever the base scenario rides in the dark.
+    const maxEle = Math.max(...profile.ele);
+    const minEle = Math.min(...profile.ele);
+    const nightBand = profile.night.map((n) => (n ? maxEle + Math.max(10, (maxEle - minEle) * 0.05) : null));
     const opts: uPlot.Options = {
       width: Math.max(300, node.clientWidth),
       height: 280,
@@ -23,6 +27,7 @@ export function ElevationChart({ profile }: Props) {
         { label: "Elevasi (m)", scale: "m", stroke: "#6b7280", fill: "rgba(107,114,128,0.15)", width: 1, value: (_u, v) => (v == null ? "-" : v.toFixed(0)) },
         { label: "Speed (km/h)", scale: "kmh", stroke: "#2563eb", width: 1, value: (_u, v) => (v == null ? "-" : v.toFixed(1)) },
         { label: "Power (W)", scale: "w", stroke: "#d97706", width: 1, show: false, value: (_u, v) => (v == null ? "-" : v.toFixed(0)) },
+        { label: "Malam", scale: "m", stroke: "rgba(30,41,90,0)", fill: "rgba(30,41,90,0.18)", width: 0, points: { show: false }, value: (_u, v) => (v == null ? "" : "gelap") },
       ],
       axes: [
         { label: "km" },
@@ -30,7 +35,7 @@ export function ElevationChart({ profile }: Props) {
         { scale: "kmh", side: 1, label: "km/h", grid: { show: false } },
       ],
     };
-    const data: uPlot.AlignedData = [profile.km, profile.ele, profile.speedKmh, profile.powerW];
+    const data: uPlot.AlignedData = [profile.km, profile.ele, profile.speedKmh, profile.powerW, nightBand];
     const plot = new uPlot(opts, data, node);
     const ro = new ResizeObserver(() => plot.setSize({ width: Math.max(300, node.clientWidth), height: 280 }));
     ro.observe(node);
@@ -40,5 +45,6 @@ export function ElevationChart({ profile }: Props) {
     };
   }, [profile]);
 
-  return <div ref={el} className="chart" data-testid="elevation-chart" />;
+  const nightPoints = profile.night.filter(Boolean).length;
+  return <div ref={el} className="chart" data-testid="elevation-chart" data-night-points={nightPoints} />;
 }
