@@ -1,0 +1,59 @@
+import { expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
+
+const GPX = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
+
+test("result summary: finish ETA, range bar, zero parts hidden, plain-language method, fits 375px", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") consoleErrors.push(m.text());
+  });
+  await startInFullMode(page);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto("/");
+  await page.getByTestId("gpx-input").setInputFiles(GPX);
+  const result = page.getByTestId("result");
+  await expect(result).toContainText("60.0 km");
+
+  // No start yet → hint instead of a finish time.
+  await expect(page.getByTestId("finish-eta-missing")).toBeVisible();
+  await expect(page.getByTestId("finish-eta")).toHaveCount(0);
+
+  // Hero total = base scenario card total.
+  const baseTotal = await page.getByTestId("total-base").textContent();
+  await expect(page.getByTestId("hero-total")).toHaveText(baseTotal ?? "");
+
+  // Range bar has a readable name with all three numbers.
+  const track = page.getByTestId("range").getByRole("img");
+  await expect(track).toHaveAttribute("aria-label", /Paling cepat \d+j \d{2}m, perkiraan utama \d+j \d{2}m, paling lambat \d+j \d{2}m/);
+
+  // Indonesian labels only; old English column names gone.
+  await expect(page.getByTestId("scenarios")).not.toContainText("Moving");
+  await expect(page.getByTestId("scenario-base")).toContainText("Gowes");
+
+  // Sleep off → the sleep part is hidden instead of "0j 00m (0×)".
+  await page.locator('select[name="sleepMode"]').selectOption("none");
+  await expect(page.getByTestId("sleep-base")).toHaveCount(0);
+  await expect(page.getByTestId("scenarios")).not.toContainText("(0×)");
+
+  // Start set → finish clock time in the event zone, sun chips.
+  await page.locator('input[name="startLocal"]').fill("2026-12-01T05:00");
+  await expect(page.getByTestId("finish-eta")).toContainText("Des");
+  await expect(page.getByTestId("finish-eta")).toContainText("Asia/Jakarta");
+  await expect(page.getByTestId("sun-at-start").getByRole("listitem")).toHaveCount(2);
+
+  // Methodology is collapsed; the ±% come from the engine defaults (5 % power, 25 % stops).
+  const method = page.getByTestId("method");
+  await expect(method).not.toHaveAttribute("open", "");
+  await method.locator("summary").click();
+  await expect(method).toContainText("5% lebih kuat");
+  await expect(method).toContainText("25% lebih singkat");
+  await expect(method).toContainText("sudah termasuk di waktu gowes");
+
+  // 375px: the result section itself never scrolls sideways.
+  const overflow = await result.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  expect(consoleErrors).toEqual([]);
+});

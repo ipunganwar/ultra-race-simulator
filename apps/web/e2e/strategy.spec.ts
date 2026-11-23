@@ -27,7 +27,7 @@ test("checkpoints from waypoints + manual, cutoff warning, night segments", asyn
 
   // Start 16:00 WIB (browser tz = Asia/Jakarta): sunset in Jakarta early Dec is ~17:50, so the ride runs into the dark.
   await page.locator('input[name="startLocal"]').fill("2026-12-01T16:00");
-  await expect(page.getByTestId("sun-at-start")).toContainText(/terbenam 17[.:]\d\d/);
+  await expect(page.getByTestId("sun-at-start")).toContainText(/Terbenam 17[.:]\d\d/);
 
   // Cutoff 1 h after start at CP2 (km 45) cannot be met → warning.
   await rows.nth(1).locator('select[name="cp-cutoffKind"]').selectOption("elapsed");

@@ -65,12 +65,13 @@ test("per-route plans, FIT upload, CSV import, event time zone", async ({ page }
 
   // Event time zone: start 16:00 in London = 23:00 in Jakarta → sun times shown in London time, all night.
   const sun = page.getByTestId("sun-at-start");
-  await expect(sun).toContainText(/terbenam 17[.:]5\d/); // default zone = browser (Asia/Jakarta)
+  await expect(sun).toContainText(/Terbenam 17[.:]5\d/); // default zone = browser (Asia/Jakarta)
   await page.locator('input[name="timeZone"]').fill("Mars/Base");
   await expect(page.locator('input[name="timeZone"]')).toHaveAttribute("aria-invalid", "true");
   await page.locator('input[name="timeZone"]').fill("Europe/London");
-  await expect(sun).toContainText(/terbenam 10[.:]5\d/);
-  await expect(sun).toContainText("Europe/London");
+  await expect(sun).toContainText(/Terbenam 10[.:]5\d/);
+  await expect(sun).toHaveAttribute("aria-label", /Europe\/London/);
+  await expect(page.getByTestId("finish-eta")).toContainText("Europe/London");
   await expect(page.getByTestId("arrivals-tz")).toContainText("Europe/London");
   const chart = page.getByTestId("elevation-chart");
   // 60 km = 600 chart points; 23:00–02:00 WIB is entirely dark (engine check: 600/600, vs 92 for a 16:00 WIB start).

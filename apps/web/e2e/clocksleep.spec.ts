@@ -10,7 +10,7 @@ test("clock sleep mode (default): interval fallback without a start, local windo
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(m.text());
   });
-  const baseRow = page.getByTestId("scenarios").locator("tr", { has: page.getByTestId("total-base") });
+  const baseRow = page.getByTestId("scenario-base");
 
   await page.goto("/");
   await page.getByTestId("gpx-input").setInputFiles(GPX);
@@ -31,7 +31,7 @@ test("clock sleep mode (default): interval fallback without a start, local windo
   await page.getByTestId("advanced-settings").locator("summary").click();
   await page.locator('input[name="sleepAfterRidingHours"]').fill("2");
   await page.locator('input[name="sleepDurationMin"]').fill("30");
-  await expect(baseRow).not.toContainText("(0×)");
+  await expect(page.getByTestId("sleep-base")).toBeVisible();
 
   await page.locator('input[name="startLocal"]').fill("2026-12-01T18:00");
   await page.locator('input[name="clockSleepStart"]').fill("19:00");

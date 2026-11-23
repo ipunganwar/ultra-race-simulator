@@ -15,10 +15,9 @@ const SCENARIO_SPREAD = StrategySchema.parse({});
 import { ArrivalTable } from "./ArrivalTable";
 import { CheckpointResults } from "./CheckpointResults";
 import { RouteList } from "./RouteList";
-import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
-import { fmtClock, fmtDuration, zoneOf } from "./time";
 import { SettingsForm } from "./SettingsForm";
 import { BeginnerPanel, applyPreset, matchesPreset } from "./BeginnerPanel";
+import { ResultSummary } from "./ResultSummary";
 import { getSim } from "./simClient";
 import type { RunOutput } from "./sim.worker";
 import {
@@ -228,8 +227,8 @@ export function App() {
   const tz = settings.timeZone;
   const startMissing = settings.startLocal === "";
   const warnings = out ? splitWarnings(out.warnings, startMissing) : { promoted: [], rest: [] };
-  // "dikalibrasi" / "perkiraan kasar" comes from the engine; shown only while the settings are still the preset's.
-  const confidence = ui.applied && matchesPreset(settings, ui.applied) ? applyPreset(settings, ui.applied).preset.meta.confidence : null;
+  // "dikalibrasi" / "perkiraan kasar" comes from the engine; shown in Pemula while the settings are still the preset's.
+  const confidence = ui.mode === "pemula" && ui.applied && matchesPreset(settings, ui.applied) ? applyPreset(settings, ui.applied).preset.meta.confidence : null;
 
   const fileInput = (
     <input
@@ -360,7 +359,20 @@ export function App() {
 
       {route ? (
         <div className={out ? "workspace has-result" : "workspace"}>
-          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted, SCENARIO_SPREAD.scenarioPowerPct, SCENARIO_SPREAD.scenarioStopPct, confidence)}</div>}
+          {out && (
+            <div className="hasil-hero">
+              <ResultSummary
+                out={out}
+                routeName={route.meta.name}
+                startLocal={settings.startLocal}
+                timeZone={tz}
+                promoted={warnings.promoted}
+                scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
+                scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
+                confidence={confidence}
+              />
+            </div>
+          )}
           <div className="settings-col">{settingsBlock}</div>
           {out && (
             <div className="hasil-rest">
@@ -389,89 +401,5 @@ export function App() {
         settingsBlock
       )}
     </main>
-  );
-}
-
-function resultHero(
-  out: RunOutput,
-  routeName: string | undefined,
-  tz: string,
-  promoted: string[],
-  scenarioPowerPct: number,
-  scenarioStopPct: number,
-  confidence: string | null,
-) {
-  const base = out.scenarios.base;
-  const opt = out.scenarios.optimistic;
-  const cons = out.scenarios.conservative;
-  return (
-    <section data-testid="result">
-      <h2>{out.name ?? routeName ?? "Rute"}</h2>
-      <p>
-        {(out.distanceM / 1000).toFixed(1)} km · tanjakan {Math.round(out.ascentM)} m · {base.avgMovingSpeedKmh.toFixed(1)} km/h rata-rata (bergerak)
-      </p>
-      <p className="hint">Estimasi waktu tempuh — skenario dasar</p>
-      <p className="hero-time">{fmtDuration(base.totalTimeS)}</p>
-      <p className="hero-range">
-        Rentang {fmtDuration(opt.totalTimeS)} (optimistis) – {fmtDuration(cons.totalTimeS)} (konservatif)
-      </p>
-      {confidence && (
-        <p>
-          Dari preset Pemula:{" "}
-          <span className={confidence === "dikalibrasi" ? "badge ok" : "badge rough"} data-testid="result-confidence">
-            {confidence}
-          </span>
-        </p>
-      )}
-      <p className="hint">
-        {`Optimistis dan konservatif menggeser daya (±${scenarioPowerPct}%) dan waktu berhenti/tidur (±${scenarioStopPct}%) dari skenario dasar. Ini bukan selang kepercayaan.`}
-      </p>
-      {out.sunAtStart && (
-        <p className="hint" data-testid="sun-at-start">
-          Di lokasi start: matahari terbit {fmtClock(out.sunAtStart.sunriseMs, tz)}, terbenam {fmtClock(out.sunAtStart.sunsetMs, tz)}
-          {out.sunAtStart.polar ? ` (polar ${out.sunAtStart.polar})` : ""} — jam {zoneOf(tz)}.
-        </p>
-      )}
-      {promoted.length > 0 && (
-        <div className="warn" role="status" data-testid="model-warnings">
-          <ul>
-            {promoted.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <table className="num" data-testid="scenarios">
-        <thead>
-          <tr>
-            <th>Skenario</th>
-            <th>Moving</th>
-            <th>Stop</th>
-            <th>Tidur</th>
-            <th>Riding malam</th>
-            <th>Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {SCENARIOS.map((k) => {
-            const s = out.scenarios[k];
-            return (
-              <tr key={k}>
-                <td>{SCENARIO_LABELS[k]}</td>
-                <td>{fmtDuration(s.movingTimeS)}</td>
-                <td>{fmtDuration(s.stopTimeS)}</td>
-                <td>
-                  {fmtDuration(s.sleepTimeS)} ({s.sleepCount}×)
-                </td>
-                <td>{fmtDuration(s.nightMovingS)}</td>
-                <td data-testid={`total-${k}`}>
-                  <b>{fmtDuration(s.totalTimeS)}</b>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </section>
   );
 }
