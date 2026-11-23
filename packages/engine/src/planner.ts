@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RHO_SEA_LEVEL, powerForSpeedW } from "./physics";
 import type { CheckpointInput, RiderInput, StrategyInput } from "./schemas";
+import { hostTimeZone, isValidTimeZone, zonedLocalToEpoch } from "./zoned";
 
 const LOCAL_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
@@ -15,7 +16,7 @@ export const CheckpointSettingSchema = z
     cutoffKind: z.enum(["none", "elapsed", "clock"]).default("none"),
     /** Hours after start. */
     cutoffElapsedH: z.number().min(0).max(1000).optional(),
-    /** Local `YYYY-MM-DDTHH:mm`, same time zone as the start time. */
+    /** Local `YYYY-MM-DDTHH:mm` in the event time zone. */
     cutoffLocal: z.string().regex(LOCAL_DT, "Format harus YYYY-MM-DDTHH:mm").optional(),
   })
   .superRefine((c, ctx) => {
@@ -57,7 +58,7 @@ export const PlannerSettingsSchema = z.object({
   maxSpeedKmh: z.number().min(10).max(120).default(60),
   sleepMode: z.enum(["interval", "planned", "both", "none"]).default("interval"),
   plannedSleeps: z.array(PlannedSleepSettingSchema).default([]),
-  /** Route-specific; stored with the settings for now. */
+  /** Route-specific (stored per route, see ROUTE_PLAN_KEYS). */
   checkpoints: z.array(CheckpointSettingSchema).default([]),
   nightEnabled: z.boolean().default(true),
   /** Power while dark, % of normal. PLACEHOLDER. */
@@ -70,6 +71,11 @@ export const PlannerSettingsSchema = z.object({
   startLocal: z
     .string()
     .regex(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})?$/, "Format harus YYYY-MM-DDTHH:mm")
+    .default(""),
+  /** IANA zone of the event (start time, clock cutoffs, arrival clock times). Empty = this device's zone. */
+  timeZone: z
+    .string()
+    .refine((tz) => tz === "" || isValidTimeZone(tz), "Time zone tidak dikenal (contoh: Asia/Jakarta)")
     .default(""),
 });
 export type PlannerSettingsInput = z.input<typeof PlannerSettingsSchema>;
@@ -91,16 +97,66 @@ export function basePowerFromSettings(s: PlannerSettings): number {
   });
 }
 
-/** Converts a local `YYYY-MM-DDTHH:mm` to epoch ms. Default: the host's time zone (browser = user's zone). */
+/** Converts a local `YYYY-MM-DDTHH:mm` to epoch ms. */
 export type ParseLocal = (local: string) => number;
 export const parseLocalHostTz: ParseLocal = (local) => new Date(local).getTime();
+
+/** Effective event zone: the configured one, else the host's. */
+export const effectiveTimeZone = (s: Pick<PlannerSettings, "timeZone">): string => s.timeZone || hostTimeZone();
+
+// ---- Per-route plans -------------------------------------------------------------------------
+/** Keys that belong to one route/event; everything else is rider-global. */
+export const ROUTE_PLAN_KEYS = ["checkpoints", "plannedSleeps", "sleepMode", "startLocal", "timeZone", "cutoffMarginMin"] as const;
+type PlanKey = (typeof ROUTE_PLAN_KEYS)[number];
+const planMask = Object.fromEntries(ROUTE_PLAN_KEYS.map((k) => [k, true])) as { [K in PlanKey]: true };
+
+export const RoutePlanSchema = PlannerSettingsSchema.pick(planMask);
+export type RoutePlan = z.output<typeof RoutePlanSchema>;
+export const GlobalSettingsSchema = PlannerSettingsSchema.omit(planMask);
+export type GlobalSettings = z.output<typeof GlobalSettingsSchema>;
+
+export function splitSettings(s: PlannerSettings): { global: GlobalSettings; plan: RoutePlan } {
+  const global: Record<string, unknown> = {};
+  const plan: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(s)) ((ROUTE_PLAN_KEYS as readonly string[]).includes(k) ? plan : global)[k] = v;
+  return { global: global as GlobalSettings, plan: plan as RoutePlan };
+}
+
+export const mergeSettings = (global: GlobalSettings, plan: RoutePlan): PlannerSettings => ({ ...global, ...plan });
+
+/** A fresh plan for a newly added route; the event zone defaults to the device's zone. */
+export const defaultRoutePlan = (timeZone: string = hostTimeZone()): RoutePlan => RoutePlanSchema.parse({ timeZone });
+
+/** True if the plan carries anything the user entered (not just defaults). */
+export function planHasContent(p: RoutePlan): boolean {
+  return p.checkpoints.length > 0 || p.plannedSleeps.length > 0 || p.startLocal !== "" || p.sleepMode !== "interval";
+}
+
+/**
+ * Migrate the v1 settings blob (everything in one localStorage object) into global settings + a
+ * route plan. Invalid input yields defaults; the plan is null when it holds nothing user-entered.
+ */
+export function migrateLegacySettings(raw: unknown): { global: GlobalSettings; plan: RoutePlan | null } {
+  const parsed = PlannerSettingsSchema.safeParse(raw);
+  const { global, plan } = splitSettings(parsed.success ? parsed.data : DEFAULT_PLANNER_SETTINGS);
+  return { global, plan: planHasContent(plan) ? plan : null };
+}
 
 /** Map validated planner settings to engine inputs. Clock cutoffs become "seconds after start". */
 export function toSimulationInputs(
   s: PlannerSettings,
-  parseLocal: ParseLocal = parseLocalHostTz,
+  parseLocalOverride?: ParseLocal,
 ): { rider: RiderInput; strategy: StrategyInput; warnings: string[] } {
   const warnings: string[] = [];
+  const tz = effectiveTimeZone(s);
+  const parseLocal: ParseLocal =
+    parseLocalOverride ??
+    ((local) => {
+      const r = zonedLocalToEpoch(local, tz);
+      if (r.adjusted === "gap") warnings.push(`${local.replace("T", " ")} tidak ada di ${tz} (pergantian DST); dipakai jam sesudah lompatan.`);
+      if (r.adjusted === "overlap") warnings.push(`${local.replace("T", " ")} terjadi dua kali di ${tz} (DST mundur); dipakai yang pertama.`);
+      return r.epochMs;
+    });
   const startMs = s.startLocal ? parseLocal(s.startLocal) : NaN;
   const hasStart = Number.isFinite(startMs);
 

@@ -1,11 +1,11 @@
 /**
- * Back-test CLI: compare predicted vs actual moving time on a recorded ride GPX.
- *   pnpm backtest <ride.gpx> --mass 85 [--cda 0.32] [--crr 0.0045] [--np] [--power 180] [--json]
+ * Back-test CLI: compare predicted vs actual moving time on a recorded ride (GPX or FIT).
+ *   pnpm backtest <ride.gpx|ride.fit> --mass 85 [--cda 0.32] [--crr 0.0045] [--np] [--power 180] [--json]
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { backtestRide, parseGpx } from "../src/index";
+import { backtestRide, parseRouteFile } from "../src/index";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -20,7 +20,7 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const usage = "Usage: pnpm backtest <ride.gpx> --mass <kg total> [--cda 0.32] [--crr 0.0045] [--np] [--power W] [--json]";
+const usage = "Usage: pnpm backtest <ride.gpx|ride.fit> --mass <kg total> [--cda 0.32] [--crr 0.0045] [--np] [--power W] [--json]";
 const file = positionals[0];
 if (values.help || !file) {
   console.log(usage);
@@ -37,7 +37,7 @@ const fmt = (s: number): string => `${Math.floor(s / 3600)}h ${String(Math.round
 try {
   // pnpm runs scripts in the package dir; INIT_CWD is where the user ran the command.
   const path = resolve(process.env["INIT_CWD"] ?? process.cwd(), file);
-  const gpx = parseGpx(readFileSync(path, "utf8"));
+  const gpx = parseRouteFile(new Uint8Array(readFileSync(path)));
   const opts: Parameters<typeof backtestRide>[1] = { massKg: Number(values.mass), powerSource: values.np ? "np" : "avg" };
   const cda = num(values.cda);
   const crr = num(values.crr);

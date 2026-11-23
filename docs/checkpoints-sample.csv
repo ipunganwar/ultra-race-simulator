@@ -1,0 +1,6 @@
+# Contoh import checkpoint Ultra Race Simulator. Baris diawali # diabaikan.
+# cutoff: kosong = tanpa cutoff; angka = jam sejak start (1.5 atau +1:30); YYYY-MM-DD HH:MM = jam dinding di timezone event.
+name,km,lat,lon,cutoff,stop_min,sleep_min
+CP1 Bogor,20,,,+1:30,10,0
+"CP2 Puncak",,-5.79531,106.8,2026-12-01 19:00,20,30
+Finish,60,,,4,,

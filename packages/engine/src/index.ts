@@ -8,3 +8,7 @@ export * from "./planner";
 export * from "./backtest";
 export * from "./sun";
 export * from "./checkpoints";
+export * from "./zoned";
+export * from "./fit";
+export * from "./routeFile";
+export * from "./csv";

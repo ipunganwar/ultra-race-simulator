@@ -66,3 +66,58 @@ describe("planner → strategy (checkpoints, cutoffs, sleep, night)", () => {
     expect(s.nightEnabled).toBe(true);
   });
 });
+
+import { ROUTE_PLAN_KEYS, defaultRoutePlan, mergeSettings, migrateLegacySettings, splitSettings } from "../planner";
+
+describe("event time zone", () => {
+  const base = PlannerSettingsSchema.parse({
+    startLocal: "2026-10-31T20:00",
+    checkpoints: [{ id: "a", name: "A", km: 10, cutoffKind: "clock", cutoffLocal: "2026-11-01T08:00" }],
+  });
+  it("clock cutoffs use the event zone, not the host zone (DST fall-back adds an hour)", () => {
+    const ny = toSimulationInputs({ ...base, timeZone: "America/New_York" });
+    expect(ny.strategy.checkpoints?.[0]?.cutoffElapsedS).toBe(13 * 3600);
+    expect(ny.strategy.startEpochMs).toBe(Date.UTC(2026, 10, 1, 0, 0));
+    const jkt = toSimulationInputs({ ...base, timeZone: "Asia/Jakarta" });
+    expect(jkt.strategy.checkpoints?.[0]?.cutoffElapsedS).toBe(12 * 3600);
+    expect(jkt.strategy.startEpochMs).toBe(Date.UTC(2026, 9, 31, 13, 0));
+  });
+  it("warns when a time falls in a DST gap", () => {
+    const r = toSimulationInputs({ ...base, timeZone: "America/New_York", startLocal: "2026-03-08T02:30", checkpoints: [] });
+    expect(r.warnings.join()).toMatch(/tidak ada di America\/New_York/);
+  });
+  it("rejects unknown zones; empty = host zone", () => {
+    expect(PlannerSettingsSchema.safeParse({ timeZone: "Asia/Atlantis" }).success).toBe(false);
+    expect(PlannerSettingsSchema.parse({}).timeZone).toBe("");
+  });
+});
+
+describe("per-route plans", () => {
+  const full = PlannerSettingsSchema.parse({
+    ftpW: 250,
+    startLocal: "2026-12-01T06:00",
+    timeZone: "Asia/Makassar",
+    sleepMode: "planned",
+    plannedSleeps: [{ km: 300, durationMin: 60 }],
+    checkpoints: [{ id: "a", name: "A", km: 10 }],
+  });
+  it("split → merge round-trips, and keys land in the right half", () => {
+    const { global, plan } = splitSettings(full);
+    expect(Object.keys(plan).sort()).toEqual([...ROUTE_PLAN_KEYS].sort());
+    expect(global).toHaveProperty("ftpW", 250);
+    expect(global).not.toHaveProperty("checkpoints");
+    expect(mergeSettings(global, plan)).toEqual(full);
+  });
+  it("migrates the v1 single blob; empty plans become null; garbage → defaults", () => {
+    const m = migrateLegacySettings(JSON.parse(JSON.stringify({ ...full, timeZone: undefined })));
+    expect(m.global.ftpW).toBe(250);
+    expect(m.plan?.checkpoints).toHaveLength(1);
+    expect(m.plan?.timeZone).toBe("");
+    expect(migrateLegacySettings({ ftpW: 260 }).plan).toBeNull();
+    expect(migrateLegacySettings("nope")).toEqual({ global: splitSettings(DEFAULT_PLANNER_SETTINGS).global, plan: null });
+  });
+  it("new route plan defaults the zone to the given/host zone", () => {
+    expect(defaultRoutePlan("Asia/Jayapura").timeZone).toBe("Asia/Jayapura");
+    expect(defaultRoutePlan().timeZone).not.toBe("");
+  });
+});

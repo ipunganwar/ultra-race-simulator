@@ -18,9 +18,11 @@ export interface GpxParseResult {
   points: GpxPoint[];
   /** Named waypoints (`<wpt>`) — candidate checkpoints. */
   waypoints: (GpxPoint & { name?: string })[];
-  source: "trk" | "rte";
+  source: "trk" | "rte" | "fit";
   warnings: string[];
 }
+/** Same shape for any supported track format (GPX or FIT). */
+export type TrackParseResult = GpxParseResult;
 
 export interface GpxParseLimits {
   /** Max input size in characters. Guards against memory blow-ups. */
