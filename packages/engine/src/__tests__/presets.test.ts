@@ -9,6 +9,7 @@ import {
   FREQUENT_STOP_MIN_PER_100KM,
   PRESET_LEVELS,
   REST_STYLES,
+  SLEEP_HOURS_NONE,
   SLEEP_HOUR_OPTIONS,
   beginnerPreset,
   climbSpeedBounds,
@@ -110,8 +111,11 @@ describe("beginner presets", () => {
       }
   });
 
-  it("invalid sleepHours throws ZodError", () => {
+  it("invalid sleepHours throws ZodError; 0 is accepted as no sleep", () => {
+    expect(SLEEP_HOURS_NONE).toBe(0);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 0 })).not.toThrow();
     expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 0.25 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: -0.5 })).toThrow(ZodError);
     expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 10.5 })).toThrow(ZodError);
     expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 2.25 })).toThrow(ZodError);
   });
@@ -370,6 +374,63 @@ describe("beginner presets", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ZodError);
       expect((e as ZodError).issues[0]?.message).toContain("Tidak ada speed tanjakan yang cocok dengan speed datar 10 km/j");
+    }
+  });
+
+
+
+  it("sleepHours 0 means no sleep (sleepMode none) for every rest style, including gas-terus", () => {
+    const note =
+      "Tanpa tidur: pilihan pengguna. Aturan aman 30 jam melek dimatikan. Data kalibrasi cuma punya satu ride tanpa tidur (ride D, 233 km), jadi akurasi untuk ride panjang tanpa tidur belum diketahui.";
+    for (const restStyle of REST_STYLES) {
+      const r = beginnerPreset({ level: "sedang", restStyle, sleepHours: SLEEP_HOURS_NONE });
+      expect(r.settings.sleepMode).toBe("none");
+      expect(r.meta.confidence).toBe("perkiraan kasar");
+      expect(r.meta.notes).toContain(note);
+      expect(r.meta.notes.join(" ")).not.toContain("180 menit");
+      expect(r.meta.notes.join(" ")).not.toContain("Tidur 0 jam");
+      // The 30 h safety rule is a clock-mode setting; sleepMode "none" is what turns it off.
+      const sim = run({ level: "sedang", restStyle, sleepHours: 0 });
+      // Same field the web reads: out.scenarios.base.sleepCount (and sleepTimeS).
+      expect(sim.sleepCount).toBe(0);
+      expect(sim.sleepTimeS).toBe(0);
+    }
+  });
+
+  it("sleepHours 0 leaves short-stop time unchanged vs the same input with sleep", () => {
+    for (const restStyle of REST_STYLES) {
+      const none = beginnerPreset({ level: "sedang", restStyle, sleepHours: 0 });
+      const slept = beginnerPreset({ level: "sedang", restStyle, sleepHours: 3 });
+      expect(none.settings.stopMinPer100Km).toBe(slept.settings.stopMinPer100Km);
+      expect(run({ level: "sedang", restStyle, sleepHours: 0 }).stopTimeS).toBe(
+        run({ level: "sedang", restStyle, sleepHours: 3 }).stopTimeS,
+      );
+    }
+  });
+
+  it("sleepHours 0.5 and above keep the previous clock-sleep mapping", () => {
+    const hours = [0.5, 1, 1.5, 3, 4.5, 6, 7.5, 10];
+    for (const restStyle of REST_STYLES) {
+      for (const h of hours) {
+        const r = beginnerPreset({ level: "sedang", restStyle, sleepHours: h });
+        expect(r.settings.sleepMode).toBe("clock");
+        expect(r.settings.clockWake).toBe("");
+        expect(r.settings.sleepDurationMin).toBe(h * 60);
+        expect(r.settings.sleepMinDurationMin).toBe(h * 60);
+        expect(r.settings.sleepMaxDurationMin).toBe(h * 60);
+        expect(r.settings.clockMaxAwakeH).toBe(30);
+        expect(r.settings.clockMinRidingH).toBe(restStyle === "gas-terus" ? 48 : DEFAULT_PLANNER_SETTINGS.clockMinRidingH);
+        expect(r.settings.stopMinPer100Km).toBe(restStyle === "sering-berhenti" ? 253 : 130);
+        expect(r.meta.confidence).toBe("perkiraan kasar");
+        expect(r.meta.notes.join(" ")).toContain(
+          restStyle === "gas-terus"
+            ? `Tidur ${h} jam sekali setelah 30 jam melek: pilihan pengguna, belum dikalibrasi.`
+            : `Tidur ${h} jam tiap malam: pilihan pengguna, belum dikalibrasi.`,
+        );
+        const sim = run({ level: "sedang", restStyle, sleepHours: h });
+        expect(sim.sleepCount).toBeGreaterThan(0);
+        expect(sim.sleepTimeS / sim.sleepCount).toBe(h * 3600);
+      }
     }
   });
 

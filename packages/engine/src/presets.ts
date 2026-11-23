@@ -21,19 +21,25 @@ export type RestStyle = "tidur-malam" | "gas-terus" | "sering-berhenti";
 export const PRESET_LEVELS: readonly PresetLevel[] = ["santai", "sedang", "kencang"];
 export const REST_STYLES: readonly RestStyle[] = ["tidur-malam", "gas-terus", "sering-berhenti"];
 
-/** Chip suggestions for a fixed sleep length, in hours. Any multiple of SLEEP_HOURS_STEP in [MIN, MAX] is also valid. */
+/** Chip suggestions for a fixed sleep length, in hours. 0 (no sleep) is valid but is not in this list. */
 export const SLEEP_HOUR_OPTIONS = [1.5, 3, 4.5, 6] as const;
-/** Inclusive bounds and step for a user-typed sleep length, in hours. */
-export const SLEEP_HOURS_MIN = 0.5;
+/** `sleepHours: 0` = no sleep at all (sleepMode "none"); not a 0-minute clock sleep. */
+export const SLEEP_HOURS_NONE = 0;
+/** Inclusive bounds for a user-typed sleep length, in hours. 0 = no sleep (`SLEEP_HOURS_NONE`). */
+export const SLEEP_HOURS_MIN = 0;
 export const SLEEP_HOURS_MAX = 10;
 export const SLEEP_HOURS_STEP = 0.5;
 // 10 h = 600 min: within PlannerSettingsSchema sleepDurationMin (max 720) and sleep min/max duration (max 1440).
 export const SleepHoursSchema = z
   .number()
-  .min(SLEEP_HOURS_MIN)
-  .max(SLEEP_HOURS_MAX)
+  .min(SLEEP_HOURS_MIN, {
+    message: "Tidur harus 0 (tanpa tidur) atau antara 0,5 dan 10 jam, kelipatan 0,5.",
+  })
+  .max(SLEEP_HOURS_MAX, {
+    message: "Tidur harus 0 (tanpa tidur) atau antara 0,5 dan 10 jam, kelipatan 0,5.",
+  })
   .refine((h) => Math.abs(h / SLEEP_HOURS_STEP - Math.round(h / SLEEP_HOURS_STEP)) < 1e-9, {
-    message: `Tidur harus kelipatan ${SLEEP_HOURS_STEP} jam.`,
+    message: "Tidur harus 0 (tanpa tidur) atau kelipatan 0,5 jam.",
   });
 export type SleepHours = z.infer<typeof SleepHoursSchema>;
 
@@ -59,10 +65,10 @@ export interface BeginnerInput {
    */
   stopMinPer100Km?: number;
   /**
-   * Optional fixed sleep length (hours). Must be a multiple of SLEEP_HOURS_STEP between
-   * SLEEP_HOURS_MIN and SLEEP_HOURS_MAX. Undefined = current behaviour (tidur-malam /
-   * sering-berhenti: clock sleep until 05:00; gas-terus: 180 min placeholder when the 30 h
-   * awake rule fires).
+   * Optional fixed sleep length (hours). 0 (`SLEEP_HOURS_NONE`) = no sleep (sleepMode "none");
+   * otherwise a multiple of SLEEP_HOURS_STEP from 0.5 to SLEEP_HOURS_MAX. Undefined = current
+   * behaviour (tidur-malam / sering-berhenti: clock sleep until 05:00; gas-terus: 180 min
+   * placeholder when the 30 h awake rule fires).
    */
   sleepHours?: number;
   /**
@@ -295,6 +301,7 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
   const climbSpeedKmh = parsedClimbSpeedKmh(input);
   const d = DEFAULT_PLANNER_SETTINGS;
   const stopBase = input.restStyle === "sering-berhenti" ? FREQUENT_STOP_MIN_PER_100KM : d.stopMinPer100Km;
+  const noSleep = sleepHours === SLEEP_HOURS_NONE;
   const s: PlannerSettingsInput = {
     ...d,
     pacingMode: "speed",
@@ -302,10 +309,12 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
     flatSpeedKmh: flatSpeedKmh ?? Math.round(d.flatSpeedKmh * k * 10) / 10,
     // Manual rate is the user's own number: do not divide by the level factor.
     stopMinPer100Km: stopMinPer100Km ?? Math.round(stopBase / k),
-    sleepMode: "clock",
+    // 0 hours = no sleep at all. Do not use a 0-minute clock sleep (that would still run the 30 h rule).
+    sleepMode: noSleep ? "none" : "clock",
   };
   if (input.massKg !== undefined) s.riderMassKg = input.massKg;
-  if (input.restStyle === "gas-terus") {
+  // sleepHours 0: leave clock/interval fields at defaults; sleepMode "none" disables them in simulate.ts.
+  if (!noSleep && input.restStyle === "gas-terus") {
     const dur = sleepHours === undefined ? PUSH_ON_SLEEP_MIN : fixedSleepMin(sleepHours);
     Object.assign(s, {
       clockMinRidingH: 48, // the night window never triggers…
@@ -357,7 +366,11 @@ export function beginnerPreset(input: BeginnerInput): PresetResult {
   if (input.restStyle === "sering-berhenti" && stopMinPer100Km === undefined)
     notes.push("Sering berhenti: stop 253 mnt/100 km = ride D (terukur), bukan 130.");
   if (stopMinPer100Km !== undefined) notes.push(`Stop pendek ${stopMinPer100Km} mnt/100 km: input pengguna.`);
-  if (sleepHours !== undefined) {
+  if (sleepHours === SLEEP_HOURS_NONE) {
+    notes.push(
+      "Tanpa tidur: pilihan pengguna. Aturan aman 30 jam melek dimatikan. Data kalibrasi cuma punya satu ride tanpa tidur (ride D, 233 km), jadi akurasi untuk ride panjang tanpa tidur belum diketahui.",
+    );
+  } else if (sleepHours !== undefined) {
     notes.push(
       input.restStyle === "gas-terus"
         ? `Tidur ${sleepHours} jam sekali setelah 30 jam melek: pilihan pengguna, belum dikalibrasi.`
