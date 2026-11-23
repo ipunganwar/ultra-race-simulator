@@ -16,7 +16,7 @@ export const RiderSchema = z.object({
   crr: z.number().min(0.001).max(0.03).default(0.0045),
   drivetrainEff: z.number().min(0.85).max(1).default(0.975),
   /** Multiplier on power when grade ≥ climbThresholdPct (placeholder). */
-  climbPowerFactor: z.number().min(1).max(1.5).default(1.15),
+  climbPowerFactor: z.number().min(0.5).max(2).default(1.15),
   climbThresholdPct: z.number().min(0).max(10).default(2),
   /** Multiplier on power when grade ≤ -descentThresholdPct (placeholder: soft-pedal / coast). */
   descentPowerFactor: z.number().min(0).max(1).default(0.3),

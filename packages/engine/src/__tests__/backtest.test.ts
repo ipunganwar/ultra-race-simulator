@@ -63,3 +63,18 @@ describe("backtestRide (end-to-end on a synthetic recorded ride)", () => {
     expect(backtestRide(noPower, { massKg: 85, powerW: 180 }).powerSource).toBe("override");
   });
 });
+
+describe("backtestRide speed mode (no power)", () => {
+  it("uses the flat-speed equivalent power and predicts elapsed time with stops", () => {
+    const { xml } = syntheticRideGpx({ totalM: 30_000, stepM: 50, ele: cleanHillyProfile, powerW: 180, massKg: 85, cdA: 0.32, crr: 0.0045 });
+    const pts = parseGpx(xml).points.map(({ powerW: _drop, ...p }) => p); // a ride without a power meter
+    expect(() => backtestRide(pts, { massKg: 85 })).toThrow(/--flat-speed/);
+    const r = backtestRide(pts, { massKg: 85, flatSpeedKmh: 25, stops: { stopMinPer100Km: 60, sleepAfterRidingHours: 0, sleepDurationMin: 0 } });
+    expect(r.powerSource).toBe("speed");
+    expect(r.powerUsedW).toBeGreaterThan(80);
+    expect(r.predictedElapsedS).toBeGreaterThan(r.predictedMovingTimeS);
+    const km = r.analysis.distanceM / 1000;
+    expect((r.predictedElapsedS ?? 0) - r.predictedMovingTimeS).toBeCloseTo((60 * km * 60) / 100, -1);
+    expect(r.elapsedErrorPct).toBeTypeOf("number");
+  });
+});

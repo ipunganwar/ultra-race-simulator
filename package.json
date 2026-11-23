@@ -13,6 +13,7 @@
     "backtest": "pnpm --filter @urs/engine backtest",
     "e2e": "pnpm --filter @urs/web e2e",
     "e2e:install": "pnpm --filter @urs/web e2e:install",
-    "e2e:prod": "pnpm --filter @urs/web e2e:prod"
+    "e2e:prod": "pnpm --filter @urs/web e2e:prod",
+    "calibrate": "pnpm --filter @urs/engine calibrate"
   }
 }

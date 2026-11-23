@@ -15,7 +15,8 @@
     "backtest": "tsx scripts/backtest.ts",
     "fixture:ride": "tsx scripts/make-ride-fixture.ts",
     "fixture:route": "tsx scripts/make-route-fixture.ts",
-    "fixture:fit": "tsx scripts/make-fit-fixture.ts"
+    "fixture:fit": "tsx scripts/make-fit-fixture.ts",
+    "calibrate": "tsx scripts/calibrate.ts"
   },
   "dependencies": {
     "txml": "^6.0.3",

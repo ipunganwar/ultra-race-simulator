@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { haversineM } from "./geo";
 import type { GpxPoint } from "./gpx";
+import { RHO_SEA_LEVEL, powerForSpeedW } from "./physics";
 import { buildRoute } from "./route";
 import { simulate } from "./simulate";
 
@@ -87,17 +88,41 @@ export const BacktestOptionsSchema = z.object({
   crr: z.number().min(0.001).max(0.03).default(0.0045),
   maxSpeedKmh: z.number().min(10).max(120).default(60),
   powerSource: z.enum(["avg", "np"]).default("avg"),
-  /** Override power (W) — required when the file has no power data. */
+  /** Override power (W). */
   powerW: z.number().min(30).max(600).optional(),
+  /**
+   * Speed mode (no power meter): base power = power needed for this flat-road speed with the given
+   * mass/CdA/Crr. Takes precedence over file power when set.
+   */
+  flatSpeedKmh: z.number().min(10).max(50).optional(),
+  fatigueDecayPctPerHour: z.number().min(0).max(5).default(0),
+  climbPowerFactor: z.number().min(0.5).max(2).default(1),
+  descentPowerFactor: z.number().min(0).max(1).default(1),
+  /** Climb/descent factors apply from ±this grade (engine default 2). */
+  gradeThresholdPct: z.number().min(0).max(10).default(2),
   minMovingSpeedKmh: z.number().min(0.5).max(10).default(3),
+  /** When set, also predict elapsed time (stops + interval sleep + night) and compare. */
+  stops: z
+    .object({
+      stopMinPer100Km: z.number().min(0).max(600),
+      sleepAfterRidingHours: z.number().min(0).max(72),
+      sleepDurationMin: z.number().min(0).max(1440),
+      nightPowerPct: z.number().min(50).max(100).default(100),
+      nightMaxSpeedKmh: z.number().min(10).max(120).default(120),
+    })
+    .optional(),
 });
 export type BacktestOptions = z.input<typeof BacktestOptionsSchema>;
 
 export interface BacktestResult {
   analysis: RideAnalysis;
   powerUsedW: number;
-  powerSource: "avg" | "np" | "override";
+  powerSource: "avg" | "np" | "override" | "speed";
   predictedMovingTimeS: number;
+  /** Only with `stops`. */
+  predictedElapsedS?: number;
+  actualElapsedS: number;
+  elapsedErrorPct?: number;
   actualMovingTimeS: number;
   /** (predicted − actual) / actual × 100. Negative = model too optimistic. */
   errorPct: number;
@@ -113,12 +138,15 @@ export function backtestRide(points: GpxPoint[], options: BacktestOptions): Back
   const analysis = analyzeRide(points, { minMovingSpeedKmh: o.minMovingSpeedKmh });
   let powerUsedW: number;
   let powerSource: BacktestResult["powerSource"];
-  if (o.powerW !== undefined) {
+  if (o.flatSpeedKmh !== undefined) {
+    powerUsedW = powerForSpeedW(o.flatSpeedKmh / 3.6, { gradePct: 0, massKg: o.massKg, cdA: o.cdA, crr: o.crr, rho: RHO_SEA_LEVEL, drivetrainEff: 0.975 });
+    powerSource = "speed";
+  } else if (o.powerW !== undefined) {
     powerUsedW = o.powerW;
     powerSource = "override";
   } else {
     const p = o.powerSource === "np" ? analysis.normalizedPowerW : analysis.avgPowerW;
-    if (p === undefined) throw new Error("File tidak punya data power; berikan --power <W>.");
+    if (p === undefined) throw new Error("File tidak punya data power; pakai --flat-speed <km/h> (speed mode) atau --power <W>.");
     powerUsedW = p;
     powerSource = o.powerSource;
   }
@@ -131,19 +159,40 @@ export function backtestRide(points: GpxPoint[], options: BacktestOptions): Back
       cdA: o.cdA,
       crr: o.crr,
       maxSpeedKmh: o.maxSpeedKmh,
-      climbPowerFactor: 1,
-      descentPowerFactor: 1,
-      fatigueDecayPctPerHour: 0,
+      climbPowerFactor: o.climbPowerFactor,
+      descentPowerFactor: o.descentPowerFactor,
+      climbThresholdPct: o.gradeThresholdPct,
+      descentThresholdPct: o.gradeThresholdPct,
+      fatigueDecayPctPerHour: o.fatigueDecayPctPerHour,
     },
-    { stopMinPer100Km: 0, sleepAfterRidingHours: 0, scenarioPowerPct: 0, scenarioStopPct: 0 },
+    o.stops
+      ? {
+          stopMinPer100Km: o.stops.stopMinPer100Km,
+          sleepMode: o.stops.sleepAfterRidingHours > 0 ? "interval" : "none",
+          sleepAfterRidingHours: o.stops.sleepAfterRidingHours,
+          sleepDurationMin: o.stops.sleepDurationMin,
+          nightEnabled: true,
+          nightPowerFactor: o.stops.nightPowerPct / 100,
+          nightMaxSpeedKmh: o.stops.nightMaxSpeedKmh,
+          startEpochMs: points.find((p) => p.time !== undefined)?.time ?? 0,
+          scenarioPowerPct: 0,
+          scenarioStopPct: 0,
+        }
+      : { stopMinPer100Km: 0, sleepAfterRidingHours: 0, nightEnabled: false, scenarioPowerPct: 0, scenarioStopPct: 0 },
   );
   const predicted = sim.scenarios.base.movingTimeS;
-  return {
+  const result: BacktestResult = {
     analysis,
     powerUsedW,
     powerSource,
     predictedMovingTimeS: predicted,
     actualMovingTimeS: analysis.movingTimeS,
     errorPct: ((predicted - analysis.movingTimeS) / analysis.movingTimeS) * 100,
+    actualElapsedS: analysis.elapsedTimeS,
   };
+  if (o.stops) {
+    result.predictedElapsedS = sim.scenarios.base.totalTimeS;
+    result.elapsedErrorPct = ((sim.scenarios.base.totalTimeS - analysis.elapsedTimeS) / analysis.elapsedTimeS) * 100;
+  }
+  return result;
 }
