@@ -133,3 +133,35 @@ describe("per-route plans", () => {
     expect(defaultRoutePlan().timeZone).not.toBe("");
   });
 });
+
+describe("clock sleep settings", () => {
+  it("defaults stay on interval; clock params map to engine minutes and the event zone", () => {
+    expect(DEFAULT_PLANNER_SETTINGS.sleepMode).toBe("interval");
+    const s = PlannerSettingsSchema.parse({ sleepMode: "clock", timeZone: "Asia/Jakarta", clockSleepStart: "22:30", clockWake: "05:45" });
+    const { strategy } = toSimulationInputs(s);
+    expect(strategy.sleepMode).toBe("clock");
+    expect(strategy.timeZone).toBe("Asia/Jakarta");
+    expect(strategy.clockSleep).toEqual({
+      windowStartMin: 1350,
+      windowH: 4,
+      minRidingH: 6,
+      maxAwakeH: 30,
+      wakeMin: 345,
+      minDurationMin: 180,
+      maxDurationMin: 600,
+      skipIfFinishWithinH: 2,
+    });
+  });
+
+  it("empty wake = fixed duration; min > max is swapped with a warning; bad times are rejected", () => {
+    const s = PlannerSettingsSchema.parse({ sleepMode: "clock", clockWake: "", sleepMinDurationMin: 500, sleepMaxDurationMin: 200 });
+    const { strategy, warnings } = toSimulationInputs(s);
+    expect(strategy.clockSleep?.wakeMin).toBeNull();
+    expect(strategy.clockSleep?.minDurationMin).toBe(200);
+    expect(strategy.clockSleep?.maxDurationMin).toBe(500);
+    expect(warnings.some((w) => w.includes("ditukar"))).toBe(true);
+    expect(PlannerSettingsSchema.safeParse({ clockSleepStart: "24:00" }).success).toBe(false);
+    expect(PlannerSettingsSchema.safeParse({ clockSleepStart: "" }).success).toBe(false);
+    expect(PlannerSettingsSchema.safeParse({ clockWake: "6:30" }).success).toBe(false);
+  });
+});

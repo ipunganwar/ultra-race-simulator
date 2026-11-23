@@ -39,6 +39,10 @@ export const PlannedSleepSettingSchema = z.object({
  * no power meter, 2025-12 … 2026-11), assuming rider+bike+gear 84 kg, CdA 0.32, Crr 0.0045 — see README
  * "Kalibrasi". Three rides is weak evidence; every value stays editable. Others are TYPICAL/PLACEHOLDER.
  */
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const HHMM_OR_EMPTY = /^(([01]\d|2[0-3]):[0-5]\d)?$/;
+const hhmmToMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
 export const PlannerSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   riderMassKg: z.number().min(30).max(200).default(70),
@@ -69,7 +73,26 @@ export const PlannerSettingsSchema = z.object({
   descentPowerPct: z.number().min(0).max(100).default(10),
   /** Climb/descent factors apply from ±this grade. CALIBRATED: 1. */
   gradeThresholdPct: z.number().min(0).max(10).default(1),
-  sleepMode: z.enum(["interval", "planned", "both", "none"]).default("interval"),
+  /**
+   * "interval" stays the default: the clock model was not clearly better out-of-sample (3 rides, LOO;
+   * see README "Kalibrasi").
+   */
+  sleepMode: z.enum(["interval", "planned", "both", "clock", "none"]).default("interval"),
+  /** Clock sleep: window opens at this local event time (HH:mm). CALIBRATED: 22:00. */
+  clockSleepStart: z.string().regex(HHMM, "Format jam HH:mm").default("22:00"),
+  /** Clock sleep: window length, hours. PLACEHOLDER (fixed at 4 during calibration). */
+  clockWindowH: z.number().min(0.5).max(12).default(4),
+  /** Clock sleep: minimum riding hours since start / last sleep. CALIBRATED: 6 (lowest value searched). */
+  clockMinRidingH: z.number().min(0).max(48).default(6),
+  /** Clock sleep safety: sleep anyway after this many hours awake. PLACEHOLDER (not identifiable from the rides). */
+  clockMaxAwakeH: z.number().min(1).max(96).default(30),
+  /** Clock sleep: wake at this local time (HH:mm); empty = fixed sleepDurationMin. CALIBRATED: 06:30. */
+  clockWake: z.string().regex(HHMM_OR_EMPTY, "Format jam HH:mm atau kosong").default("06:30"),
+  /** Clock sleep: push on if the finish is within this many riding hours. CALIBRATED: 2. */
+  clockSkipIfFinishWithinH: z.number().min(0).max(24).default(2),
+  /** Clock sleep duration clamp, minutes. PLACEHOLDER (fixed at 180–600 during calibration). */
+  sleepMinDurationMin: z.number().min(0).max(1440).default(180),
+  sleepMaxDurationMin: z.number().min(0).max(1440).default(600),
   plannedSleeps: z.array(PlannedSleepSettingSchema).default([]),
   /** Route-specific (stored per route, see ROUTE_PLAN_KEYS). */
   checkpoints: z.array(CheckpointSettingSchema).default([]),
@@ -192,6 +215,17 @@ export function toSimulationInputs(
     sleepAfterRidingHours: s.sleepAfterRidingHours,
     sleepDurationMin: s.sleepDurationMin,
     sleepMode: s.sleepMode,
+    clockSleep: {
+      windowStartMin: hhmmToMin(s.clockSleepStart),
+      windowH: s.clockWindowH,
+      minRidingH: s.clockMinRidingH,
+      maxAwakeH: s.clockMaxAwakeH,
+      wakeMin: s.clockWake === "" ? null : hhmmToMin(s.clockWake),
+      minDurationMin: Math.min(s.sleepMinDurationMin, s.sleepMaxDurationMin),
+      maxDurationMin: Math.max(s.sleepMinDurationMin, s.sleepMaxDurationMin),
+      skipIfFinishWithinH: s.clockSkipIfFinishWithinH,
+    },
+    timeZone: tz,
     plannedSleeps: s.plannedSleeps.map((p) => ({ distM: p.km * 1000, durationMin: p.durationMin })),
     checkpoints,
     nightEnabled: s.nightEnabled,
@@ -200,6 +234,8 @@ export function toSimulationInputs(
     cutoffMarginMin: s.cutoffMarginMin,
   };
   if (hasStart) strategy.startEpochMs = startMs;
+  if (s.sleepMode === "clock" && s.sleepMinDurationMin > s.sleepMaxDurationMin)
+    warnings.push("Durasi tidur min > max; nilainya ditukar.");
 
   return {
     rider: {

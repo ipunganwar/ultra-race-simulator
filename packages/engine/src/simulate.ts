@@ -1,3 +1,4 @@
+import { tzOffsetMs } from "./zoned";
 import { airDensity, cappedSpeedMs } from "./physics";
 import type { Route, RouteSegment } from "./route";
 import {
@@ -11,7 +12,7 @@ import {
 } from "./schemas";
 import { isNight, sunTimes, type SunTimes } from "./sun";
 
-export const ENGINE_VERSION = "0.2.0";
+export const ENGINE_VERSION = "0.3.0";
 
 export type ScenarioName = "optimistic" | "base" | "conservative";
 export const SCENARIO_NAMES: ScenarioName[] = ["optimistic", "base", "conservative"];
@@ -92,6 +93,21 @@ interface ScenarioRun {
   checkpoints: Map<string, { arrivalS: number; departureS: number }>;
 }
 
+/** Local minute-of-day for an instant in `tz`; the UTC offset is cached per hour (DST-safe at hour granularity). */
+function localMinuteFn(tz: string): (ms: number) => number {
+  const cache = new Map<number, number>();
+  return (ms) => {
+    const hour = Math.floor(ms / 3_600_000);
+    let off = cache.get(hour);
+    if (off === undefined) {
+      off = tzOffsetMs(hour * 3_600_000, tz);
+      cache.set(hour, off);
+    }
+    const localMs = ms + off;
+    return Math.floor((((localMs % 86_400_000) + 86_400_000) % 86_400_000) / 60_000);
+  };
+}
+
 /** Events along the route, sorted by distance (stable: checkpoints before standalone sleeps at the same km). */
 function routeEvents(strategy: Strategy): RouteEvent[] {
   const planned = strategy.sleepMode === "planned" || strategy.sleepMode === "both";
@@ -134,6 +150,9 @@ function runScenario(
   const spreadSPerM = Math.max(0, allowanceS - cpStopsS) / route.distanceM;
   const intervalSleepS = strategy.sleepDurationMin * 60 * tweak.stopFactor;
   const nightOn = strategy.nightEnabled && strategy.startEpochMs !== undefined;
+  const clockOn = strategy.sleepMode === "clock" && strategy.startEpochMs !== undefined;
+  const cs = strategy.clockSleep;
+  const localMinOfDay = clockOn ? localMinuteFn(strategy.timeZone) : () => 0;
 
   let movingS = 0;
   let elapsedS = 0;
@@ -143,6 +162,7 @@ function runScenario(
   let nightMovingS = 0;
   let fatigueHours = 0; // riding hours counting toward fatigue (reduced by sleep)
   let ridingSinceSleepS = 0;
+  let wokeAtElapsedS = 0;
   let nextMark = markEveryM;
   let ei = 0;
   const floor = rider.fatigueFloorPct / 100;
@@ -233,6 +253,22 @@ function runScenario(
       sleep(intervalSleepS);
       elapsedS += intervalSleepS;
     }
+
+    if (clockOn && seg.endM < route.distanceM - 1) {
+      const nowMs = (strategy.startEpochMs ?? 0) + elapsedS * 1000;
+      const local = localMinOfDay(nowMs);
+      const inWindow = (local - cs.windowStartMin + 1440) % 1440 < cs.windowH * 60;
+      const remainingH = movingS > 0 ? (route.distanceM - seg.endM) / (seg.endM / movingS) / 3600 : Infinity;
+      const due = inWindow && ridingSinceSleepS >= cs.minRidingH * 3600 && remainingH > cs.skipIfFinishWithinH;
+      const safety = elapsedS - wokeAtElapsedS >= cs.maxAwakeH * 3600;
+      if (due || safety) {
+        const base = cs.wakeMin === null ? strategy.sleepDurationMin : (cs.wakeMin - local + 1440) % 1440;
+        const durS = Math.min(cs.maxDurationMin, Math.max(cs.minDurationMin, base)) * 60 * tweak.stopFactor;
+        sleep(durS);
+        elapsedS += durS;
+        wokeAtElapsedS = elapsedS;
+      }
+    }
   }
   marks.push({ distM: route.distanceM, elapsedS, night: segments.at(-1)?.night ?? false });
 
@@ -280,6 +316,9 @@ export function simulate(
   }
   if (strategy.nightEnabled && strategy.startEpochMs === undefined) {
     warnings.push("Waktu start belum diisi: efek riding malam tidak dihitung.");
+  }
+  if (strategy.sleepMode === "clock" && strategy.startEpochMs === undefined) {
+    warnings.push("Mode tidur 'jam' butuh waktu start; tanpa itu tidak ada tidur yang dihitung.");
   }
   if ((strategy.sleepMode === "planned" || strategy.sleepMode === "both") &&
       strategy.plannedSleeps.length === 0 && !strategy.checkpoints.some((c) => c.sleepMin > 0)) {
