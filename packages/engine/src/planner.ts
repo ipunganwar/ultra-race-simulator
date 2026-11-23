@@ -65,7 +65,7 @@ export const PlannerSettingsSchema = z.object({
   /** Power-equivalent decay per riding hour. CALIBRATED: flat speed fell 0.6–1.0 %/h (≈1.8 %/h power). */
   fatigueDecayPctPerHour: z.number().min(0).max(5).default(1.8),
   /** Short stops (< 60 min), minutes per 100 km. CALIBRATED: 114–135 across the rides. */
-  stopMinPer100Km: z.number().min(0).max(240).default(130),
+  stopMinPer100Km: z.number().min(0).max(600).default(130),
   /** 0 = no sleep. CALIBRATED: long stops came after 12.1, 9.1 and 12.4 riding hours. */
   sleepAfterRidingHours: z.number().min(0).max(72).default(11),
   /** CALIBRATED: long stops were 535, 484 and 375 min (sleep + whatever else happened then). */

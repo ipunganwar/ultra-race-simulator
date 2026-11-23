@@ -168,6 +168,35 @@ Dengan long stop ≥ 180 mnt (jeda sore D dihitung stop biasa), `clock` tetap me
   - Prediksi moving out-of-sample **tidak membaik** dengan massa asli (rata-rata |moving| 2,7% → 3,6%). Selisihnya terutama dari ride A: di 93 kg, grid memilih threshold ±0,5%, bukan ±1%. Jadi massa asli dipakai karena itu faktanya, bukan karena akurasinya naik.
 - **Tidak diubah:** speed datar 24, fatigue 1,8, stop 130 mnt/100 km, power malam 89%, interval 11 j / 465 mnt (dipakai sebagai fallback kalau start belum diisi). Fit gabungan 4 ride memberi 23,8 / 1,5 / 139 / 91 / 12 j·360 mnt (tuned). Bedanya kecil dan belum terbukti lebih baik out-of-sample.
 
+### Model stop vs medan (uji 4 ride, belum dipakai)
+
+Keempat ride sama-sama touring solo, jadi bisa dibandingkan. Stop non-tidur adalah semua stop < 180 mnt: stop pendek plus jeda siang. Stop ≥ 180 mnt (375–535 mnt, semuanya malam) dihitung tidur. Climb diukur dari ascent engine.
+
+| Ride | Climb (m/km) | Stop non-tidur (mnt/100 km) | Stop non-tidur (mnt/jam riding) |
+|---|---|---|---|
+| A 218 km | 5,75 | 113,8 | 23,5 |
+| B 581 km | 1,66 | 135,3 | 28,5 |
+| C 499 km | 2,03 | 132,1 | 26,9 |
+| D 233 km | 8,90 | 252,8 | 48,8 |
+
+Climb **tidak** menjelaskan stop secara konsisten. A cukup hilly tapi stop-nya paling sedikit, sedangkan D paling hilly dan stop-nya paling banyak.
+
+Ada empat model stop yang diuji (`pnpm calibrate … --stop-models`). Tiap model dapat fit tidur `clock` sendiri, dan semuanya leave-one-out.
+
+| Ride (LOO elapsed) | S0: stop < 60 mnt per km (sekarang) | S1: non-tidur per km | S2: non-tidur = a + b·climb | S3: non-tidur per jam riding |
+|---|---|---|---|---|
+| A | +12,6% | +15,6% | +26,9% | +17,6% |
+| B | −9,0% | −6,3% | −19,5% | −6,3% |
+| C | −1,8% | +0,1% | +2,5% | −0,4% |
+| D | −21,5% | −21,5% | −27,6% | −20,1% |
+| MAE / RMS | **11,2 / 13,3%** | 10,9 / 13,7% | 19,1 / 21,6% | 11,1 / 13,7% |
+
+**Keputusan: default tidak diubah.** Tidak ada model yang menang di MAE **dan** RMS sekaligus.
+- S1 dan S3 sedikit lebih baik di MAE, tapi RMS-nya lebih buruk. Bedanya juga jauh di bawah noise yang wajar untuk 4 ride.
+- S2 (climb) jelas overfit: kemiringannya berubah dari +17 jadi −5 mnt/100 km per m/km, tergantung ride mana yang ditinggal.
+- Error D (−20 s/d −28%) tidak bisa diprediksi dari tiga ride lain, dengan model mana pun. D cuma satu titik, jadi belum ketahuan apakah ini efek tanjakan, panas, atau memang hari itu.
+- Satu perubahan kecil: batas `stopMinPer100Km` dinaikkan dari 240 ke 600, karena rate D yang terukur (253) sebelumnya tidak bisa diisi di form.
+
 **Batasan, harus dibaca:**
 - Empat ride itu masih bukti yang lemah.
 - D (hilly, banyak stop: 184 mnt/100 km) jauh dari tiga ride lain. Akibatnya stop D di-underestimate (elapsed −21%) dan A di-overestimate saat D ikut fit. Model stop masih "rata-rata per km", belum tergantung medan atau jenis event.

@@ -189,3 +189,11 @@ describe("mass", () => {
     expect(upgradeOldMassDefaults({ riderMassKg: 75, bikeGearMassKg: 14 })).toEqual({ riderMassKg: 75, bikeGearMassKg: 14 });
   });
 });
+
+describe("stop budget range", () => {
+  it("accepts measured hilly-ride stop rates above 240 min/100 km (ride D: 253), up to 600", () => {
+    expect(PlannerSettingsSchema.safeParse({ stopMinPer100Km: 253 }).success).toBe(true);
+    expect(PlannerSettingsSchema.safeParse({ stopMinPer100Km: 601 }).success).toBe(false);
+    expect(toSimulationInputs(PlannerSettingsSchema.parse({ stopMinPer100Km: 253 })).strategy.stopMinPer100Km).toBe(253);
+  });
+});

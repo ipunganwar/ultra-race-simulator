@@ -54,7 +54,7 @@ export const PlannedSleepSchema = z.object({
 
 export const StrategySchema = z.object({
   /** Short stops (resupply, toilet, mechanicals), minutes per 100 km. Placeholder. */
-  stopMinPer100Km: z.number().min(0).max(240).default(20),
+  stopMinPer100Km: z.number().min(0).max(600).default(20),
   /** Sleep after this many riding hours since last sleep (0 = no sleep). Placeholder. */
   sleepAfterRidingHours: z.number().min(0).max(72).default(18),
   sleepDurationMin: z.number().min(0).max(720).default(90),

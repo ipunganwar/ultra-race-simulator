@@ -31,6 +31,9 @@ const { values, positionals } = parseArgs({
     "long-stop": { type: "string", default: "60" },
     json: { type: "string" },
     tz: { type: "string", default: "Asia/Jakarta" },
+    "stop-models": { type: "boolean", default: false },
+    /** With --stop-models: run only this LOO fold (0-based), or -1 for the combined fit only (for parallel runs). */
+    fold: { type: "string" },
   },
 });
 if (positionals.length === 0) {
@@ -69,6 +72,9 @@ interface Params {
   thresholdPct: number;
   maxKmh: number;
   sleep?: ClockParams;
+  /** Per-ride stop budget (min/100 km); overrides stopMinPer100Km. */
+  stopFor?: (ride: Ride) => number;
+  stopDesc?: string;
 }
 interface ClockParams {
   windowStartMin: number;
@@ -82,7 +88,7 @@ const powerFor = (kmh: number) => powerForSpeedW(kmh / 3.6, { gradePct: 0, massK
 function run(ride: Ride, p: Params, scenarios = false) {
   const rider: RiderInput = { massKg, cdA, crr, basePowerW: p.basePowerW, fatigueDecayPctPerHour: p.fatigue, climbPowerFactor: p.climb, descentPowerFactor: p.descent, climbThresholdPct: p.thresholdPct, descentThresholdPct: p.thresholdPct, maxSpeedKmh: p.maxKmh };
   const strategy: StrategyInput = {
-    stopMinPer100Km: p.stopMinPer100Km,
+    stopMinPer100Km: p.stopFor ? p.stopFor(ride) : p.stopMinPer100Km,
     sleepMode: p.sleep ? "clock" : p.sleepAfterH > 0 ? "interval" : "none",
     timeZone,
     sleepAfterRidingHours: p.sleepAfterH,
@@ -99,7 +105,7 @@ function run(ride: Ride, p: Params, scenarios = false) {
 
 /** Model speed per grade bin (time-weighted), from simulated segments. */
 function modelBins(ride: Ride, p: Params): number[] {
-  const { sleep: _noSleep, ...noClock } = p;
+  const { sleep: _noSleep, stopFor: _noStops, ...noClock } = p;
   const sim = run(ride, { ...noClock, stopMinPer100Km: 0, sleepAfterH: 0 });
   const d = new Array<number>(GRADE_EDGES.length - 1).fill(0);
   const t = new Array<number>(GRADE_EDGES.length - 1).fill(0);
@@ -240,6 +246,99 @@ for (const r of rides) {
   console.log(`   short stops ${s.shortStopCount}× = ${h(s.shortStopS)} (${s.shortStopMinPer100Km.toFixed(0)} min/100 km); long stops: ${s.longStops.map((l) => `${Math.round(l.durationS / 60)} min @ km ${l.atKm.toFixed(0)} after ${l.afterMovingH.toFixed(1)} h riding, ${new Date(l.startMs + 7 * 3600e3).toISOString().slice(11, 16)} WIB${l.fromGap ? " (rec. gap)" : ""}`).join("; ") || "none"}`);
   console.log(`   flat: ${s.flatFit.interceptKmh.toFixed(1)} km/h at start, ${sgn(-s.flatFit.decayPctPerH)}/riding h; day ${s.flatDayKmh.toFixed(1)} vs night ${Number.isFinite(s.flatNightKmh) ? s.flatNightKmh.toFixed(1) : "-"} km/h (${(s.flatNightShare * 100).toFixed(0)}% of flat time at night)`);
   console.log(`   speed by grade: ${s.gradeBins.map((b) => `${Number.isFinite(b.lo) ? b.lo : "<"}..${Number.isFinite(b.hi) ? b.hi : ""}%: ${Number.isFinite(b.kmh) ? b.kmh.toFixed(1) : "-"}`).join(" | ")}`);
+}
+
+// ---- Stop models (--stop-models) --------------------------------------------------------------
+/** Stops shorter than this are "non-sleep" (short stops + daytime breaks); longer ones are sleep. */
+const SLEEP_STOP_MIN = 180;
+const nonSleepMin = (r: Ride) =>
+  r.stats.shortStopS / 60 + r.stats.longStops.filter((l) => l.durationS < SLEEP_STOP_MIN * 60).reduce((a, l) => a + l.durationS / 60, 0);
+const climbPerKm = (r: Ride) => r.route.ascentM / r.stats.distanceKm;
+const per100 = (r: Ride) => (nonSleepMin(r) / r.stats.distanceKm) * 100;
+
+/** Predicted moving hours with the given speed params (no stops/sleep), cached per ride. */
+function movingHFn(p: Params): (r: Ride) => number {
+  const cache = new Map<Ride, number>();
+  return (r) => {
+    let v = cache.get(r);
+    if (v === undefined) {
+      const { sleep: _s, stopFor: _f, ...q } = p;
+      v = run(r, { ...q, stopMinPer100Km: 0, sleepAfterH: 0 }).scenarios.base.movingTimeS / 3600;
+      cache.set(r, v);
+    }
+    return v;
+  };
+}
+
+function stopModels(train: Ride[], p: Params): [string, Params][] {
+  const km = train.reduce((a, r) => a + r.stats.distanceKm, 0);
+  const ns = train.reduce((a, r) => a + nonSleepMin(r), 0);
+  const perKm = (ns / km) * 100;
+  // OLS of per-ride non-sleep min/100 km on climb m/km (rides weighted equally).
+  const xs = train.map(climbPerKm);
+  const ys = train.map(per100);
+  const mx = xs.reduce((a, x) => a + x, 0) / xs.length;
+  const my = ys.reduce((a, y) => a + y, 0) / ys.length;
+  const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  const b = sxx > 0 ? xs.reduce((a, x, i) => a + (x - mx) * ((ys[i] ?? 0) - my), 0) / sxx : 0;
+  const a0 = my - b * mx;
+  const movingH = movingHFn(p);
+  const rate = ns / train.reduce((a, r) => a + r.stats.movingS / 3600, 0); // min per riding hour
+  return [
+    ["S0 short<60 per km (current)", { ...p, stopDesc: `${p.stopMinPer100Km.toFixed(0)} min/100 km (stops < 60 min)` }],
+    ["S1 non-sleep per km", { ...p, stopMinPer100Km: perKm, stopDesc: `${perKm.toFixed(0)} min/100 km (stops < ${SLEEP_STOP_MIN} min)` }],
+    [
+      "S2 non-sleep a+b*climb",
+      { ...p, stopFor: (r) => Math.max(0, a0 + b * climbPerKm(r)), stopDesc: `${a0.toFixed(0)} ${b >= 0 ? "+" : "-"} ${Math.abs(b).toFixed(1)} x climb(m/km) min/100 km` },
+    ],
+    [
+      "S3 non-sleep per riding hour",
+      { ...p, stopFor: (r) => (rate * movingH(r)) / (r.stats.distanceKm / 100), stopDesc: `${rate.toFixed(1)} min per riding hour` },
+    ],
+  ];
+}
+
+if (values["stop-models"]) {
+  console.log(`\n== Non-sleep stops (< ${SLEEP_STOP_MIN} min) per ride ==`);
+  for (const r of rides)
+    console.log(`   ${r.name}: climb ${climbPerKm(r).toFixed(2)} m/km, non-sleep stops ${per100(r).toFixed(1)} min/100 km = ${(nonSleepMin(r) / (r.stats.movingS / 3600)).toFixed(1)} min/riding h`);
+  const out: Record<string, unknown>[] = [];
+  const agg = new Map<string, number[]>();
+  console.log("\n== Leave-one-out: stop models (each with its own clock sleep fit) ==");
+  const only = values.fold === undefined ? undefined : Number(values.fold);
+  for (let k = 0; k < rides.length; k++) {
+    if (only !== undefined && only !== k) continue;
+    const ride = rides[k] as Ride;
+    const train = rides.filter((_, j) => j !== k);
+    const p = fit(train);
+    console.log(`\n-- ${ride.name}: actual elapsed ${h(ride.stats.elapsedS)}, non-sleep stops ${per100(ride).toFixed(0)} min/100 km`);
+    const row: Record<string, unknown> = { ride: ride.name };
+    for (const [label, q0] of stopModels(train, p)) {
+      const q = fitClock(train, q0);
+      const e = evaluate(ride, q);
+      const used = q.stopFor ? q.stopFor(ride) : q.stopMinPer100Km;
+      agg.set(label, [...(agg.get(label) ?? []), e.elapsedErrPct]);
+      row[label] = { elapsedErrPct: e.elapsedErrPct, movingErrPct: e.movingErrPct, stopUsed: used, sleeps: e.sleepsPred, inRange: e.inRange, stop: q.stopDesc, sleep: q.sleep };
+      console.log(`   ${label.padEnd(30)} elapsed ${h(e.elapsedPredS)} (${sgn(e.elapsedErrPct)}), stops used ${used.toFixed(0)} min/100 km [${q.stopDesc}], sleeps ${e.sleepsPred}, range ${e.inRange ? "contains" : "MISSES"}; ${sleepDesc(q)}`);
+    }
+    out.push(row);
+  }
+  console.log("\n== Summary (LOO elapsed error) ==");
+  for (const [label, errs] of agg) {
+    const mae = errs.reduce((a, x) => a + Math.abs(x), 0) / errs.length;
+    const rms = Math.sqrt(errs.reduce((a, x) => a + x * x, 0) / errs.length);
+    console.log(`   ${label.padEnd(30)} MAE ${mae.toFixed(1)}%  RMS ${rms.toFixed(1)}%  [${errs.map(sgn).join(", ")}]`);
+  }
+  const combined: Record<string, unknown> = {};
+  const doCombined = only === undefined || only === -1;
+  if (doCombined) console.log("\n== Combined fit (all rides) ==");
+  for (const [label, q0] of doCombined ? stopModels(rides, fit(rides)) : []) {
+    const q = fitClock(rides, q0);
+    combined[label] = { stop: q.stopDesc, sleep: q.sleep };
+    console.log(`   ${label.padEnd(30)} ${q.stopDesc}; ${sleepDesc(q)}`);
+  }
+  if (values.json) writeFileSync(resolve(cwd, values.json), JSON.stringify({ massKg, leaveOneOut: out, combined }, null, 2));
+  process.exit(0);
 }
 
 const rows: unknown[] = [];
