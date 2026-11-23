@@ -14,6 +14,7 @@ import {
   PRESET_LEVELS,
   REST_STYLES,
   RoutePlanSchema,
+  SleepHoursSchema,
   detectRouteFormat,
   migrateLegacySettings,
   routeIdFromBytes,
@@ -83,6 +84,10 @@ const UiPrefsSchema = z.object({
       // Same range as the engine (imported, never copied). An out-of-range value is dropped on load
       // (falls back to the saved rider mass) instead of discarding the whole prefs object.
       massKg: PlannerSettingsSchema.shape.riderMassKg.unwrap().optional().catch(undefined),
+      // Engine's sleep-length schema (range + step); anything else (corrupt / old value) drops only this field.
+      sleepHours: SleepHoursSchema.optional().catch(undefined),
+      // Manual short-stop rate (Atur sendiri): engine range, default unwrapped; a bad value drops only this field.
+      stopMinPer100Km: PlannerSettingsSchema.shape.stopMinPer100Km.unwrap().optional().catch(undefined),
     })
     .nullable(),
 });

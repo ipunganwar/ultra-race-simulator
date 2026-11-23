@@ -84,6 +84,18 @@ details.settings > summary {
 .beginner label.choice input { margin-top: 3px; }
 .choice-text { display: grid; gap: 1px; min-width: 0; }
 .choice-hint { display: block; }
+.beginner .sub-choice { border: 0; margin: 0.35rem 0 0 1.6rem; padding: 0; display: grid; gap: 0.35rem; min-width: 0; }
+.beginner .sub-choice legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 0.35rem; }
+.chip-radios { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.beginner label.chip-radio { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; border: 1px solid #8886; border-radius: 999px; padding: 3px 12px; font-size: 14px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.chip-radio:has(input:checked) { border-color: #2563eb; background: #2563eb22; font-weight: 600; }
+.chip-radio:has(input:focus-visible) { outline: 2px solid #2563eb; outline-offset: 2px; }
+.chip-radio input { margin: 0; }
+.short-sleep { display: block; }
+.beginner .manual { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; margin-top: 0.25rem; }
+.beginner .manual-field { display: grid; gap: 4px; min-width: 0; }
+.beginner .manual-field label { font-size: 14px; }
+.beginner .manual-field input { max-width: 12rem; }
 .err.inline { display: inline-block; font-size: 13px; }
 .confidence-hint { margin: 0; font-size: 13px; line-height: 1.45; border-left: 3px solid #b45309; padding-left: 0.6rem; max-width: 42rem; }
 .beginner input[type="number"], .beginner input[type="datetime-local"] { max-width: 16rem; }
@@ -109,6 +121,13 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .num, .range-end, .scenario-total, .parts dd { font-variant-numeric: tabular-nums; }
 .hero-time { font-size: clamp(2.25rem, 9vw, 3.25rem); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .hero-finish { font-size: 1.05rem; }
+/* Plan line (Pemula). Accent checked for >= 4.5:1 against the page canvas in both schemes (see e2e result.spec). */
+.plan { margin-top: 0.35rem; display: grid; gap: 0.15rem; }
+.plan-main { color: #1d4ed8; font-weight: 600; }
+.plan-note { font-size: 13px; }
+@media (prefers-color-scheme: dark) {
+  .plan-main { color: #93c5fd; }
+}
 .range { margin: 0; display: grid; gap: 0.35rem; }
 /* Neutral track + one band from the optimistic to the conservative end (= full width here). Labels carry the meaning, not colour.
    The track is inset by half the marker so the marker never pokes out at 0 % / 100 %. */

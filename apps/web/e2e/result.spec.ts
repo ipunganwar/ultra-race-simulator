@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { startInFullMode } from "./helpers";
 
@@ -36,6 +36,8 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   await expect(page.getByTestId("finish-base")).toHaveCount(0);
 
   // Indonesian labels only; old English column names gone.
+  // Lengkap mode: no Pemula plan line.
+  await expect(page.getByTestId("plan-line")).toHaveCount(0);
   await expect(page.getByTestId("scenarios")).not.toContainText("Moving");
   await expect(page.getByTestId("scenario-base")).toContainText("Gowes");
   // Short stops are named apart from sleep.
@@ -85,4 +87,67 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   expect(await result.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 
   expect(consoleErrors).toEqual([]);
+});
+
+/** WCAG contrast of an element's text against its effective background (first opaque ancestor, else the page Canvas). */
+async function textContrast(page: Page, testId: string): Promise<number> {
+  return page.getByTestId(testId).locator(".plan-main").evaluate((el) => {
+    const rgb = (c: string): number[] => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const probe = document.createElement("div");
+    probe.style.background = "Canvas";
+    document.body.append(probe);
+    let bg = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    for (let n: Element | null = el; n; n = n.parentElement) {
+      const c = rgb(getComputedStyle(n).backgroundColor);
+      if (c.length >= 3 && (c[3] ?? 1) === 1) {
+        bg = getComputedStyle(n).backgroundColor;
+        break;
+      }
+    }
+    const lum = (c: string): number => {
+      const [r, g, b] = rgb(c).map((v) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const [hi, lo] = [lum(getComputedStyle(el).color), lum(bg)].sort((a, b) => b - a);
+    return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+  });
+}
+
+test("Pemula plan line: conservative duration without start, conservative finish clock with start, readable accent", async ({ page }) => {
+  await page.goto("/"); // fresh browser = Pemula
+  await page.getByTestId("gpx-input").setInputFiles(GPX);
+  await expect(page.getByTestId("result")).toContainText("60.0 km");
+  const plan = page.getByTestId("plan-line");
+
+  // No start: Konservatif duration + the existing missing-start hint; inside the hero live region.
+  const consTotal = (await page.getByTestId("total-conservative").textContent()) ?? "";
+  await expect(plan).toContainText(`Rencanakan waktu tempuh sekitar ${consTotal}, skenario Konservatif`);
+  await expect(page.getByTestId("finish-eta-missing")).toBeVisible();
+  await expect(plan).toContainText("Waktu stop dan tidur bisa beda jauh antar ride, siapin cadangan.");
+  await expect(page.locator('.hero [aria-live="polite"]').getByTestId("plan-line")).toBeVisible();
+  await expect(plan).not.toContainText(/aman|pasti/i);
+  await expect(plan).not.toContainText(/\)\s*\(/); // never two brackets back to back
+
+  // Start set: the conservative finish clock (same as the Konservatif card) with the zone label.
+  await page.locator('input[name="startLocal"]').fill("2026-12-01T05:00");
+  const consFinish = ((await page.getByTestId("finish-conservative").textContent()) ?? "").replace(/^Finish\s*/, "");
+  await expect(plan).toContainText(`Rencanakan finish sekitar ${consFinish} Asia/Jakarta, skenario Konservatif`);
+
+  // Accent contrast ≥ 4.5:1 in light and dark.
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await textContrast(page, "plan-line")).toBeGreaterThanOrEqual(4.5);
+  }
+
+  // 375px with the plan line: still no sideways scroll.
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.getByTestId("result").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  // Lengkap mode: the plan line goes away.
+  await page.getByRole("radio", { name: "Lengkap", exact: true }).check();
+  await expect(plan).toHaveCount(0);
 });

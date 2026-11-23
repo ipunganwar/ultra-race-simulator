@@ -17,11 +17,13 @@ interface Props {
   scenarioStopPct: number;
   /** Engine `meta.confidence` of the beginner preset, or null when not in Pemula / settings were edited. */
   confidence: PresetMeta["confidence"] | null;
+  /** Pemula mode: add the plan line (conservative finish) under the total. Lengkap stays as it is. */
+  pemula: boolean;
 }
 
 const pct = (part: number, whole: number): number => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
 
-export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence }: Props) {
+export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula }: Props) {
   const ids = useId();
   const tz = zoneOf(timeZone);
   const base = out.scenarios.base;
@@ -63,6 +65,22 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
             <p className="muted" data-testid="finish-eta-missing">
               Isi waktu start untuk melihat perkiraan jam finish.
             </p>
+          )}
+          {pemula && (
+            <div className="plan" data-testid="plan-line">
+              <p className="plan-main">
+                {finishOf("conservative") ? (
+                  <>
+                    Rencanakan finish sekitar <b>{finishOf("conservative")}</b> {tz}, skenario {SCENARIO_LABELS.conservative}
+                  </>
+                ) : (
+                  <>
+                    Rencanakan waktu tempuh sekitar <b>{fmtDuration(cons.totalTimeS)}</b>, skenario {SCENARIO_LABELS.conservative}
+                  </>
+                )}
+              </p>
+              <p className="plan-note">Waktu stop dan tidur bisa beda jauh antar ride, siapin cadangan.</p>
+            </div>
           )}
         </div>
         {out.sunAtStart && (

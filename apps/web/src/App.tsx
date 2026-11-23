@@ -370,6 +370,7 @@ export function App() {
                 scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
                 scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
                 confidence={confidence}
+                pemula={ui.mode === "pemula"}
               />
             </div>
           )}

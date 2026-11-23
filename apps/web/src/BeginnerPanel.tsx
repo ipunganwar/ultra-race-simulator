@@ -5,6 +5,11 @@ import {
   PRESET_LEVELS,
   PlannerSettingsSchema,
   REST_STYLES,
+  SLEEP_HOURS_MAX,
+  SLEEP_HOURS_MIN,
+  SLEEP_HOURS_STEP,
+  SLEEP_HOUR_OPTIONS,
+  SleepHoursSchema,
   beginnerPreset,
   type BeginnerInput,
   type PlannerSettings,
@@ -31,6 +36,55 @@ const CALIBRATED_COMBOS: string = PRESET_LEVELS.flatMap((level) =>
     (restStyle) => `${LEVEL_LABELS[level].title} + ${REST_LABELS[restStyle].title}`,
   ),
 ).join(", ");
+
+type SleepChip = (typeof SLEEP_HOUR_OPTIONS)[number];
+/**
+ * Gas terus has no "Sampai pagi": its default is the engine's own fixed sleep (the preset without sleepHours),
+ * snapped to the nearest chip (180 min → 3 jam). Sent explicitly as sleepHours so the chip the rider sees is
+ * exactly what the engine gets and what is stored.
+ */
+const PUSH_ON_DEFAULT: SleepChip = (() => {
+  const h = beginnerPreset({ level: "sedang", restStyle: "gas-terus" }).settings.sleepDurationMin / 60;
+  return SLEEP_HOUR_OPTIONS.reduce<SleepChip>((best, o) => (Math.abs(o - h) < Math.abs(best - h) ? o : best), SLEEP_HOUR_OPTIONS[0]);
+})();
+/** Sleep sub-choice: "pagi" = no sleepHours (engine's clock sleep until morning), a chip value, or "manual" (Atur sendiri). */
+type SleepChoice = "pagi" | "manual" | SleepChip;
+const defaultChoice = (r: RestStyle): SleepChoice => (r === "gas-terus" ? PUSH_ON_DEFAULT : "pagi");
+/** Sleeps this short or shorter get the "siapin cadangan waktu" hint (agreed threshold, in hours). */
+const SHORT_SLEEP_MAX_H = 3;
+
+/** Engine schemas with the `.default()` unwrapped, so an empty field can never silently become a number. */
+const StopRateSchema = PlannerSettingsSchema.shape.stopMinPer100Km.unwrap();
+const MassSchema = PlannerSettingsSchema.shape.riderMassKg.unwrap();
+
+const fmtNum = (n: number): string => n.toLocaleString("id-ID");
+const fmtHours = (h: number): string => `${fmtNum(h)} jam`;
+
+/** Text field → number; empty (or whitespace) is `undefined`, never `Number("") === 0`. */
+export const parseField = (raw: string): number | undefined => (raw.trim() === "" ? undefined : Number(raw));
+
+/**
+ * Atur sendiri sleep prefill: the chip the rider had, else the engine's own sleep for this preset when it is a
+ * fixed duration (clockWake "" → sleepDurationMin), snapped to SLEEP_HOURS_STEP and clamped to MIN..MAX.
+ * "Sampai pagi" (tidur-malam / sering-berhenti) wakes at clockWake, so its length varies per night and
+ * sleepDurationMin is only the no-start-time fallback: no honest single number → leave it empty.
+ */
+function prefillSleep(choice: SleepChoice, level: PresetLevel, restStyle: RestStyle): string {
+  if (typeof choice === "number") return String(choice);
+  const s = beginnerPreset({ level, restStyle }).settings;
+  if (s.sleepMode !== "clock" || s.clockWake !== "") return "";
+  const snapped = Math.round(s.sleepDurationMin / 60 / SLEEP_HOURS_STEP) * SLEEP_HOURS_STEP;
+  return String(Math.min(SLEEP_HOURS_MAX, Math.max(SLEEP_HOURS_MIN, snapped)));
+}
+
+/** Initial sleep choice from a stored preset: a chip when it matches one and there is no manual stop rate, else Atur sendiri. */
+function storedChoice(applied: BeginnerInput | null): SleepChoice {
+  const r = applied?.restStyle ?? "tidur-malam";
+  if (!applied) return defaultChoice(r);
+  if (applied.stopMinPer100Km !== undefined) return "manual";
+  if (applied.sleepHours === undefined) return defaultChoice(r);
+  return SLEEP_HOUR_OPTIONS.find((o) => o === applied.sleepHours) ?? "manual";
+}
 
 /**
  * Fields the beginner preset must NOT touch: the route plan (checkpoints, planned sleeps, start, event
@@ -71,15 +125,34 @@ function hasCustomSettings(current: PlannerSettings, applied: BeginnerInput | nu
   return !sameSettings(defaults, current) && !matchesPreset(current, applied);
 }
 
-function previewPreset(value: PlannerSettings, input: BeginnerInput, massKg: number | undefined): { preset: PresetResult } | { error: string } {
-  if (massKg !== undefined && !Number.isFinite(massKg)) return { error: "Berat badan harus berupa angka." };
+/** Only called after every field passed its engine schema (safeParse); the catch is a last guard, never the validator. */
+function previewPreset(value: PlannerSettings, input: BeginnerInput): PresetResult | null {
   try {
-    return { preset: applyPreset(value, input).preset };
+    return applyPreset(value, input).preset;
   } catch (e) {
-    // beginnerPreset throws a ZodError when massKg is outside the schema range; anything else is a bug.
     if (!(e instanceof ZodError)) throw e;
-    return { error: "Berat badan di luar rentang yang didukung. Cek lagi angkanya, atau kosongkan saja." };
+    return null;
   }
+}
+
+function massProblem(massKg: number | undefined): string | null {
+  if (massKg === undefined) return null; // optional: empty = keep the saved rider mass
+  if (!Number.isFinite(massKg)) return "Berat badan harus berupa angka.";
+  return MassSchema.safeParse(massKg).success ? null : "Berat badan di luar rentang yang didukung. Cek lagi angkanya, atau kosongkan saja.";
+}
+function stopProblem(v: number | undefined): string | null {
+  if (v === undefined) return "Isi stop pendek dulu.";
+  if (!Number.isFinite(v)) return "Stop pendek harus berupa angka.";
+  return StopRateSchema.safeParse(v).success
+    ? null
+    : `Stop pendek harus antara ${fmtNum(StopRateSchema.minValue ?? 0)} dan ${fmtNum(StopRateSchema.maxValue ?? 0)} menit per 100 km.`;
+}
+function sleepProblem(v: number | undefined): string | null {
+  if (v === undefined) return "Isi lama tidur dulu.";
+  if (!Number.isFinite(v)) return "Lama tidur harus berupa angka.";
+  return SleepHoursSchema.safeParse(v).success
+    ? null
+    : `Tidur harus antara ${fmtHours(SLEEP_HOURS_MIN)} dan ${fmtHours(SLEEP_HOURS_MAX)}, kelipatan ${fmtHours(SLEEP_HOURS_STEP)}.`;
 }
 
 interface Props {
@@ -97,14 +170,60 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const ids = useId();
   const [level, setLevel] = useState<PresetLevel>(applied?.level ?? "sedang");
   const [restStyle, setRestStyle] = useState<RestStyle>(applied?.restStyle ?? "tidur-malam");
+  const [choice, setChoice] = useState<SleepChoice>(() => storedChoice(applied));
+  const [manualStop, setManualStop] = useState<string>(applied?.stopMinPer100Km === undefined ? "" : String(applied.stopMinPer100Km));
+  const [manualSleep, setManualSleep] = useState<string>(applied?.sleepHours === undefined ? "" : String(applied.sleepHours));
   const [mass, setMass] = useState<string>(applied?.massKg === undefined ? "" : String(applied.massKg));
   const [status, setStatus] = useState<string | null>(null);
+  // Atur sendiri field messages appear only after the rider touched the field or pressed Apply (not on open).
+  const [touched, setTouched] = useState<{ stop: boolean; sleep: boolean }>({ stop: false, sleep: false });
 
-  const massKg = mass.trim() === "" ? undefined : Number(mass);
-  const input: BeginnerInput = massKg === undefined ? { level, restStyle } : { level, restStyle, massKg };
-  // Pure and cheap (one schema parse), so it is simply recomputed on every render.
-  const preview = previewPreset(value, input, massKg);
-  const massError = "error" in preview ? preview.error : null;
+  const massKg = parseField(mass);
+  const stopValue = parseField(manualStop);
+  const sleepValue = parseField(manualSleep);
+  const massError = massProblem(massKg);
+  const stopProblemNow = choice === "manual" ? stopProblem(stopValue) : null;
+  const sleepProblemNow = choice === "manual" ? sleepProblem(sleepValue) : null;
+  const stopError = touched.stop ? stopProblemNow : null;
+  const sleepError = touched.sleep ? sleepProblemNow : null;
+  const sleepHours: number | undefined = choice === "manual" ? sleepValue : choice === "pagi" ? undefined : choice;
+  const input: BeginnerInput = {
+    level,
+    restStyle,
+    ...(massKg === undefined ? {} : { massKg }),
+    ...(sleepHours === undefined ? {} : { sleepHours }),
+    ...(choice === "manual" && stopValue !== undefined ? { stopMinPer100Km: stopValue } : {}),
+  };
+  const invalid = Boolean(massError || stopProblemNow || sleepProblemNow);
+  // Every field is checked with its engine schema first, so the engine is only called with valid input.
+  const preview = invalid ? null : previewPreset(value, input);
+  // Disabled once a problem is visible. An untouched empty Atur sendiri field keeps Apply enabled: pressing it
+  // reveals the field message and focuses the field instead of applying.
+  const blocked = Boolean(massError || stopError || sleepError) || (!invalid && preview === null);
+  const applyReason = massError
+    ? "Perbaiki berat badan dulu."
+    : stopError || sleepError
+      ? "Perbaiki isian Atur sendiri dulu."
+      : preview === null
+        ? "Pilihan ini belum bisa dihitung."
+        : null;
+  const shortSleep = sleepHours !== undefined && !sleepProblemNow && sleepHours <= SHORT_SLEEP_MAX_H;
+
+  function onRestStyle(r: RestStyle): void {
+    setRestStyle(r);
+    // "Sampai pagi" does not exist for gas-terus → fall back to that style's default.
+    if (choice === "pagi" && defaultChoice(r) !== "pagi") setChoice(defaultChoice(r));
+  }
+
+  function onChoice(c: SleepChoice): void {
+    if (c === "manual" && choice !== "manual") {
+      // Prefill Atur sendiri with what the engine uses now for this level + rest style (never invented numbers).
+      if (manualStop.trim() === "") setManualStop(String(beginnerPreset({ level, restStyle }).settings.stopMinPer100Km));
+      if (manualSleep.trim() === "") setManualSleep(prefillSleep(choice, level, restStyle));
+      setTouched({ stop: false, sleep: false });
+    }
+    setChoice(c);
+  }
 
   function onStart(startLocal: string): void {
     const r = PlannerSettingsSchema.safeParse({ ...value, startLocal });
@@ -112,12 +231,19 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   }
 
   function onApply(): void {
-    if (massError) return;
+    if (blocked) return;
+    if (invalid) {
+      // Only untouched Atur sendiri fields are wrong: show their messages and move focus to the first one.
+      setTouched({ stop: true, sleep: true });
+      document.getElementById(stopProblemNow ? `${ids}-stop` : `${ids}-sleep-h`)?.focus();
+      return;
+    }
     if (hasCustomSettings(value, applied) && !window.confirm("Pengaturan rider dan tidur yang sudah kamu ubah akan diganti preset ini. Checkpoint, waktu start, dan time zone tetap. Lanjut?")) return;
     const { settings } = applyPreset(value, input);
     onValidChange(settings);
     onApplied(input);
-    setStatus(`Preset dipakai: ${LEVEL_LABELS[level].title}, ${REST_LABELS[restStyle].title}.`);
+    const stopText = input.stopMinPer100Km === undefined ? "" : `, stop ${fmtNum(input.stopMinPer100Km)} mnt/100 km`;
+    setStatus(`Preset dipakai: ${LEVEL_LABELS[level].title}, ${REST_LABELS[restStyle].title}, tidur ${sleepHours === undefined ? "sampai pagi" : fmtHours(sleepHours)}${stopText}.`);
   }
 
   return (
@@ -167,7 +293,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
         <div className="choices">
           {REST_STYLES.map((r) => (
             <label key={r} className="choice">
-              <input type="radio" name={`${ids}-rest`} value={r} checked={restStyle === r} onChange={() => setRestStyle(r)} />
+              <input type="radio" name={`${ids}-rest`} value={r} checked={restStyle === r} onChange={() => onRestStyle(r)} />
               <span className="choice-text">
                 {REST_LABELS[r].title}
                 <small className="hint choice-hint">{REST_LABELS[r].hint}</small>
@@ -175,6 +301,90 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
             </label>
           ))}
         </div>
+        <fieldset
+          className="sub-choice"
+          aria-describedby={shortSleep && choice !== "manual" ? `${ids}-short-sleep` : undefined}
+          data-testid="beginner-sleep"
+        >
+          <legend>{restStyle === "gas-terus" ? "Sekali tidur berapa jam?" : "Tidur berapa jam tiap malam?"}</legend>
+          <div className="chip-radios">
+            {restStyle !== "gas-terus" && (
+              <label className="chip-radio">
+                <input type="radio" name={`${ids}-sleep`} checked={choice === "pagi"} onChange={() => onChoice("pagi")} />
+                Sampai pagi
+              </label>
+            )}
+            {SLEEP_HOUR_OPTIONS.map((h) => (
+              <label key={h} className="chip-radio">
+                <input type="radio" name={`${ids}-sleep`} checked={choice === h} onChange={() => onChoice(h)} />
+                {fmtHours(h)}
+              </label>
+            ))}
+            <label className="chip-radio">
+              <input type="radio" name={`${ids}-sleep`} checked={choice === "manual"} onChange={() => onChoice("manual")} />
+              Atur sendiri
+            </label>
+          </div>
+          {choice === "manual" && (
+            <div className="manual" data-testid="beginner-manual">
+              <div className="manual-field">
+                <label htmlFor={`${ids}-stop`}>Stop pendek (menit per 100 km)</label>
+                <input
+                  id={`${ids}-stop`}
+                  name="beginnerStopMinPer100Km"
+                  type="number"
+                  inputMode="decimal"
+                  min={StopRateSchema.minValue ?? undefined}
+                  max={StopRateSchema.maxValue ?? undefined}
+                  step="any"
+                  value={manualStop}
+                  onChange={(e) => {
+                    setManualStop(e.target.value);
+                    setTouched((tt) => ({ ...tt, stop: true }));
+                  }}
+                  onBlur={() => setTouched((tt) => ({ ...tt, stop: true }))}
+                  aria-invalid={Boolean(stopError)}
+                  aria-describedby={stopError ? `${ids}-stop-err` : undefined}
+                />
+                {stopError && (
+                  <small id={`${ids}-stop-err`} className="err" data-testid="beginner-stop-error">
+                    {stopError}
+                  </small>
+                )}
+              </div>
+              <div className="manual-field">
+                <label htmlFor={`${ids}-sleep-h`}>Tidur (jam)</label>
+                <input
+                  id={`${ids}-sleep-h`}
+                  name="beginnerSleepHours"
+                  type="number"
+                  inputMode="decimal"
+                  min={SLEEP_HOURS_MIN}
+                  max={SLEEP_HOURS_MAX}
+                  step={SLEEP_HOURS_STEP}
+                  value={manualSleep}
+                  onChange={(e) => {
+                    setManualSleep(e.target.value);
+                    setTouched((tt) => ({ ...tt, sleep: true }));
+                  }}
+                  onBlur={() => setTouched((tt) => ({ ...tt, sleep: true }))}
+                  aria-invalid={Boolean(sleepError)}
+                  aria-describedby={[sleepError ? `${ids}-sleep-err` : "", shortSleep ? `${ids}-short-sleep` : ""].filter(Boolean).join(" ") || undefined}
+                />
+                {sleepError && (
+                  <small id={`${ids}-sleep-err`} className="err" data-testid="beginner-sleep-error">
+                    {sleepError}
+                  </small>
+                )}
+              </div>
+            </div>
+          )}
+          {shortSleep && (
+            <small id={`${ids}-short-sleep`} className="hint short-sleep" data-testid="beginner-short-sleep">
+              Tidur pendek bikin perkiraan cenderung terlalu cepat, siapin cadangan waktu.
+            </small>
+          )}
+        </fieldset>
       </fieldset>
 
       <div className="q">
@@ -199,25 +409,25 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
         )}
       </div>
 
-      {"preset" in preview && (
+      {preview && (
         <div className="q" data-testid="beginner-preview">
           <p>
-            Tingkat keyakinan: <ConfidenceBadge confidence={preview.preset.meta.confidence} hintId={`${ids}-rough`} testId="beginner-confidence" />
+            Tingkat keyakinan: <ConfidenceBadge confidence={preview.meta.confidence} hintId={`${ids}-rough`} testId="beginner-confidence" />
           </p>
-          {isRough(preview.preset.meta.confidence) && (
+          {isRough(preview.meta.confidence) && (
             <p id={`${ids}-rough`} className="confidence-hint" data-testid="beginner-rough-hint">
               {ROUGH_HINT}
               {CALIBRATED_COMBOS && ` Kombinasi yang sudah dikalibrasi: ${CALIBRATED_COMBOS}.`}
             </p>
           )}
-          {(preview.preset.meta.notes.length > 0 || preview.preset.meta.sources.length > 0) && (
+          {(preview.meta.notes.length > 0 || preview.meta.sources.length > 0) && (
             <details>
               <summary>Dari mana angkanya?</summary>
               <ul>
-                {preview.preset.meta.notes.map((n) => (
+                {preview.meta.notes.map((n) => (
                   <li key={n}>{n}</li>
                 ))}
-                {preview.preset.meta.sources.map((s) => (
+                {preview.meta.sources.map((s) => (
                   <li key={s}>Sumber: {s}</li>
                 ))}
               </ul>
@@ -231,15 +441,15 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           type="button"
           className="primary"
           onClick={onApply}
-          disabled={Boolean(massError)}
-          aria-describedby={massError ? `${ids}-apply-why` : undefined}
+          disabled={blocked}
+          aria-describedby={applyReason ? `${ids}-apply-why` : undefined}
           data-testid="beginner-apply"
         >
           Pakai pilihan ini
         </button>
-        {massError && (
+        {applyReason && (
           <small id={`${ids}-apply-why`} className="err inline" data-testid="beginner-apply-reason">
-            Perbaiki berat badan dulu.
+            {applyReason}
           </small>
         )}
         <p className="hint" aria-live="polite" data-testid="beginner-status">
