@@ -30,6 +30,7 @@ const { values, positionals } = parseArgs({
     crr: { type: "string", default: "0.0045" },
     "long-stop": { type: "string", default: "60" },
     json: { type: "string" },
+    tz: { type: "string", default: "Asia/Jakarta" },
   },
 });
 if (positionals.length === 0) {
@@ -41,6 +42,7 @@ const cdA = Number(values.cda);
 const crr = Number(values.crr);
 const longStopMin = Number(values["long-stop"]);
 const cwd = process.env["INIT_CWD"] ?? process.cwd();
+const timeZone = values.tz ?? "Asia/Jakarta";
 
 interface Ride {
   name: string;
@@ -66,14 +68,23 @@ interface Params {
   /** Grade (±%) from which climb/descent power factors apply. */
   thresholdPct: number;
   maxKmh: number;
+  sleep?: ClockParams;
 }
+interface ClockParams {
+  windowStartMin: number;
+  minRidingH: number;
+  wakeMin: number;
+  skipIfFinishWithinH: number;
+}
+const CLOCK_FIXED = { windowH: 4, maxAwakeH: 30, minDurationMin: 180, maxDurationMin: 600 };
 const powerFor = (kmh: number) => powerForSpeedW(kmh / 3.6, { gradePct: 0, massKg, cdA, crr, rho: RHO_SEA_LEVEL, drivetrainEff: 0.975 });
 
 function run(ride: Ride, p: Params, scenarios = false) {
   const rider: RiderInput = { massKg, cdA, crr, basePowerW: p.basePowerW, fatigueDecayPctPerHour: p.fatigue, climbPowerFactor: p.climb, descentPowerFactor: p.descent, climbThresholdPct: p.thresholdPct, descentThresholdPct: p.thresholdPct, maxSpeedKmh: p.maxKmh };
   const strategy: StrategyInput = {
     stopMinPer100Km: p.stopMinPer100Km,
-    sleepMode: p.sleepAfterH > 0 ? "interval" : "none",
+    sleepMode: p.sleep ? "clock" : p.sleepAfterH > 0 ? "interval" : "none",
+    timeZone,
     sleepAfterRidingHours: p.sleepAfterH,
     sleepDurationMin: p.sleepMin,
     nightEnabled: true,
@@ -81,13 +92,15 @@ function run(ride: Ride, p: Params, scenarios = false) {
     nightMaxSpeedKmh: p.nightMaxKmh,
     startEpochMs: ride.stats.startMs,
   };
+  if (p.sleep) strategy.clockSleep = { ...CLOCK_FIXED, ...p.sleep };
   if (!scenarios) Object.assign(strategy, { scenarioPowerPct: 0, scenarioStopPct: 0 });
   return simulate(ride.route, rider, strategy);
 }
 
 /** Model speed per grade bin (time-weighted), from simulated segments. */
 function modelBins(ride: Ride, p: Params): number[] {
-  const sim = run(ride, { ...p, stopMinPer100Km: 0, sleepAfterH: 0 });
+  const { sleep: _noSleep, ...noClock } = p;
+  const sim = run(ride, { ...noClock, stopMinPer100Km: 0, sleepAfterH: 0 });
   const d = new Array<number>(GRADE_EDGES.length - 1).fill(0);
   const t = new Array<number>(GRADE_EDGES.length - 1).fill(0);
   for (const s of sim.segments) {
@@ -155,6 +168,44 @@ function fit(train: Ride[]): Params {
   return chosen;
 }
 
+/** Σ log² of elapsed error over rides (base scenario only). */
+function elapsedLoss(train: Ride[], p: Params): number {
+  return train.reduce((e, r) => e + Math.log(run(r, p).scenarios.base.totalTimeS / r.stats.elapsedS) ** 2, 0);
+}
+
+/** Interval model tuned on elapsed time (for a fair comparison with the clock model, which is tuned the same way). */
+function fitIntervalOnElapsed(train: Ride[], p: Params): Params {
+  let best = Infinity;
+  let out = p;
+  for (let h = 8; h <= 16; h += 1)
+    for (let m = 240; m <= 600; m += 60) {
+      const q = { ...p, sleepAfterH: h, sleepMin: m };
+      const e = elapsedLoss(train, q);
+      if (e < best) [best, out] = [e, q];
+    }
+  return out;
+}
+
+function fitClock(train: Ride[], p: Params): Params {
+  let best = Infinity;
+  let out = p;
+  for (let ws = 21 * 60; ws <= 23 * 60 + 30; ws += 30)
+    for (const minRidingH of [6, 8, 10])
+      for (let wake = 5 * 60; wake <= 7 * 60 + 30; wake += 30)
+        for (const skip of [0, 2, 4]) {
+          const q: Params = { ...p, sleep: { windowStartMin: ws, minRidingH, wakeMin: wake, skipIfFinishWithinH: skip } };
+          const e = elapsedLoss(train, q);
+          if (e < best) [best, out] = [e, q];
+        }
+  return out;
+}
+
+const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const sleepDesc = (p: Params) =>
+  p.sleep
+    ? `clock: window ${hm(p.sleep.windowStartMin)}+${CLOCK_FIXED.windowH}h, min riding ${p.sleep.minRidingH} h, wake ${hm(p.sleep.wakeMin)} (clamp ${CLOCK_FIXED.minDurationMin}–${CLOCK_FIXED.maxDurationMin} min), push on if finish < ${p.sleep.skipIfFinishWithinH} h, safety ${CLOCK_FIXED.maxAwakeH} h awake`
+    : `interval: every ${p.sleepAfterH.toFixed(1)} h riding, ${p.sleepMin.toFixed(0)} min`;
+
 const OLD_DEFAULTS: Params = { basePowerW: 220 * 0.65, fatigue: 0.5, climb: 1.15, descent: 0.3, stopMinPer100Km: 20, sleepAfterH: 18, sleepMin: 90, nightPct: 90, nightMaxKmh: 45, thresholdPct: 2, maxKmh: 60 };
 
 const h = (s: number) => `${Math.floor(s / 3600)}h${String(Math.round((s % 3600) / 60)).padStart(2, "0")}`;
@@ -169,6 +220,7 @@ function evaluate(ride: Ride, p: Params) {
     movingPredS: sim.scenarios.base.movingTimeS,
     elapsedPredS: sim.scenarios.base.totalTimeS,
     sleepsPred: sim.scenarios.base.sleepCount,
+    sleepPredS: sim.scenarios.base.sleepTimeS,
     movingErrPct: pct(sim.scenarios.base.movingTimeS, a.movingS),
     elapsedErrPct: pct(sim.scenarios.base.totalTimeS, a.elapsedS),
     rangeS: [sc.optimistic.totalTimeS, sc.conservative.totalTimeS] as [number, number],
@@ -193,25 +245,39 @@ for (let k = 0; k < rides.length; k++) {
   const ride = rides[k] as Ride;
   const train = rides.filter((_, j) => j !== k);
   const p = fit(train);
-  const loo = evaluate(ride, p);
-  const old = evaluate(ride, OLD_DEFAULTS);
+  const variants: [string, Params][] = [
+    ["interval (stats, shipped)", p],
+    ["interval (tuned on elapsed)", fitIntervalOnElapsed(train, p)],
+    ["clock (tuned on elapsed)", fitClock(train, p)],
+  ];
   const a = ride.stats;
   console.log(`\n-- ${ride.name} (trained on ${train.map((t) => t.name).join(", ")})`);
-  console.log(`   params: flat ${p.flatSpeedKmh?.toFixed(1)} km/h (${p.basePowerW.toFixed(0)} W eq.), fatigue ${p.fatigue.toFixed(2)} %/h, climb ×${p.climb}, descent ×${p.descent} (from ±${p.thresholdPct}%), max ${p.maxKmh} km/h, stops ${p.stopMinPer100Km.toFixed(0)} min/100 km, sleep ${p.sleepAfterH.toFixed(1)} h / ${p.sleepMin.toFixed(0)} min, night ${p.nightPct.toFixed(0)}%`);
-  console.log(`   actual:   moving ${h(a.movingS)}, elapsed ${h(a.elapsedS)}, long stops ${a.longStops.length}`);
-  console.log(`   LOO:      moving ${h(loo.movingPredS)} (${sgn(loo.movingErrPct)}), elapsed ${h(loo.elapsedPredS)} (${sgn(loo.elapsedErrPct)}), sleeps ${loo.sleepsPred}, range ${h(loo.rangeS[0])}–${h(loo.rangeS[1])} ${loo.inRange ? "contains actual" : "MISSES actual"}`);
-  console.log(`   old defaults (power 143 W): moving ${h(old.movingPredS)} (${sgn(old.movingErrPct)}), elapsed ${h(old.elapsedPredS)} (${sgn(old.elapsedErrPct)})`);
-  console.log(`   grade bins actual vs LOO model: ${a.gradeBins.map((b, j) => `${Number.isFinite(b.lo) ? b.lo : "<"}..${Number.isFinite(b.hi) ? b.hi : ""}%: ${Number.isFinite(b.kmh) ? b.kmh.toFixed(1) : "-"}/${(loo.binsModel[j] ?? NaN).toFixed(1)}`).join(" | ")}`);
-  rows.push({ ride: ride.name, params: p, loo, old, actual: { movingS: a.movingS, elapsedS: a.elapsedS } });
+  console.log(`   params: flat ${p.flatSpeedKmh?.toFixed(1)} km/h (${p.basePowerW.toFixed(0)} W eq.), fatigue ${p.fatigue.toFixed(2)} %/h, climb ×${p.climb}, descent ×${p.descent} (from ±${p.thresholdPct}%), max ${p.maxKmh} km/h, stops ${p.stopMinPer100Km.toFixed(0)} min/100 km, night ${p.nightPct.toFixed(0)}%`);
+  console.log(`   actual:   moving ${h(a.movingS)}, elapsed ${h(a.elapsedS)}, long stops ${a.longStops.length} (${h(a.longStops.reduce((x, l) => x + l.durationS, 0))})`);
+  const res: Record<string, unknown> = {};
+  for (const [label, q] of variants) {
+    const e = evaluate(ride, q);
+    res[label] = { params: q, ...e };
+    console.log(`   ${label.padEnd(28)} moving ${h(e.movingPredS)} (${sgn(e.movingErrPct)}), elapsed ${h(e.elapsedPredS)} (${sgn(e.elapsedErrPct)}), sleeps ${e.sleepsPred} = ${h(e.sleepPredS)}, range ${h(e.rangeS[0])}–${h(e.rangeS[1])} ${e.inRange ? "contains" : "MISSES"} actual`);
+    console.log(`   ${"".padEnd(28)} ${sleepDesc(q)}`);
+  }
+  const old = evaluate(ride, OLD_DEFAULTS);
+  console.log(`   old defaults (power 143 W): moving ${sgn(old.movingErrPct)}, elapsed ${sgn(old.elapsedErrPct)}`);
+  rows.push({ ride: ride.name, actual: { movingS: a.movingS, elapsedS: a.elapsedS }, variants: res, old });
 }
 const allP = fit(rides);
-console.log(`\n== Combined (all ${rides.length} rides) → suggested planner defaults ==`);
-console.log(`   flatSpeedKmh ${allP.flatSpeedKmh?.toFixed(1)}, fatigueDecayPctPerHour ${allP.fatigue.toFixed(2)}, climbPowerPct ${(allP.climb * 100).toFixed(0)}, descentPowerPct ${(allP.descent * 100).toFixed(0)}, gradeThresholdPct ${allP.thresholdPct}, maxSpeedKmh ${allP.maxKmh}, stopMinPer100Km ${allP.stopMinPer100Km.toFixed(0)}, sleepAfterRidingHours ${allP.sleepAfterH.toFixed(1)}, sleepDurationMin ${allP.sleepMin.toFixed(0)}, nightPowerPct ${allP.nightPct.toFixed(0)}`);
-for (const r of rides) {
-  const e = evaluate(r, allP);
-  console.log(`   in-sample ${r.name}: moving ${sgn(e.movingErrPct)}, elapsed ${sgn(e.elapsedErrPct)}, range ${e.inRange ? "contains" : "misses"} actual`);
+const allInterval = fitIntervalOnElapsed(rides, allP);
+const allClock = fitClock(rides, allP);
+console.log(`\n== Combined (all ${rides.length} rides) ==`);
+console.log(`   flatSpeedKmh ${allP.flatSpeedKmh?.toFixed(1)}, fatigueDecayPctPerHour ${allP.fatigue.toFixed(2)}, climbPowerPct ${(allP.climb * 100).toFixed(0)}, descentPowerPct ${(allP.descent * 100).toFixed(0)}, gradeThresholdPct ${allP.thresholdPct}, maxSpeedKmh ${allP.maxKmh}, stopMinPer100Km ${allP.stopMinPer100Km.toFixed(0)}, nightPowerPct ${allP.nightPct.toFixed(0)}`);
+for (const [label, q] of [["interval (stats)", allP], ["interval (tuned)", allInterval], ["clock (tuned)", allClock]] as [string, Params][]) {
+  console.log(`   ${label}: ${sleepDesc(q)}`);
+  for (const r of rides) {
+    const e = evaluate(r, q);
+    console.log(`      in-sample ${r.name}: moving ${sgn(e.movingErrPct)}, elapsed ${sgn(e.elapsedErrPct)}, sleeps ${e.sleepsPred}, range ${e.inRange ? "contains" : "misses"} actual`);
+  }
 }
 report["rides"] = rides.map((r) => ({ name: r.name, stats: r.stats, ascentEngineM: r.route.ascentM }));
 report["leaveOneOut"] = rows;
-report["combined"] = allP;
+report["combined"] = { intervalStats: allP, intervalTuned: allInterval, clockTuned: allClock };
 if (values.json) writeFileSync(resolve(cwd, values.json), JSON.stringify(report, null, 2));
