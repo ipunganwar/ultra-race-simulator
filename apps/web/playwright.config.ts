@@ -9,7 +9,8 @@ export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
   reporter: "list",
-  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
+  // Fixed time zone so clock times and night/day are deterministic.
+  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure", timezoneId: "Asia/Jakarta", locale: "id-ID" },
   projects: [
     {
       name: "chromium",

@@ -22,7 +22,7 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   const arrivals = page.getByTestId("arrivals");
   await expect(arrivals.locator("tbody tr")).toHaveCount(1); // 50 km interval → finish only
   await expect(arrivals).toContainText("+");
-  await page.getByLabel("Interval").selectOption("10");
+  await page.getByRole("combobox", { name: "Interval tabel tiba" }).selectOption("10");
   await expect(arrivals.locator("tbody tr")).toHaveCount(3);
   await page.locator('input[type="datetime-local"]').fill("2026-12-01T05:00");
   await expect(arrivals).not.toContainText("+");

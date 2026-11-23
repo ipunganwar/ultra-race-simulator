@@ -43,6 +43,23 @@ Semua lokal di browser. Settings disimpan di `localStorage` (kecil, dibaca sinkr
 - Fatigue: power turun linear per jam riding sampai lantai tertentu. Sleep memulihkan sebagian.
 - Stop: menit per 100 km. Sleep: tiap N jam riding.
 
+## Strategi: checkpoint, tidur, malam
+
+- **Checkpoint** bisa diambil dari waypoint GPX (`<wpt>`) yang di-snap ke titik rute terdekat (maksimal 2 km dari rute; yang lebih jauh dilewati dan ditampilkan). Checkpoint juga bisa ditambah, diedit, atau dihapus manual. Tiap checkpoint punya stop (menit), tidur opsional (menit), dan cutoff opsional:
+  - *elapsed*: jam sejak start.
+  - *clock*: jam lokal. Dikonversi pakai **timezone browser**; diasumsikan sama dengan timezone event.
+- Hasil per checkpoint: jam tiba di tiap skenario, sisa waktu terhadap cutoff, dan status `OK` / `tipis` (sisa < margin, default 60 menit) / `telat`. Kalau ada yang tipis atau telat, muncul peringatan.
+- Checkpoint disimpan bersama settings, bukan per file GPX. Ganti rute berarti cek ulang checkpoint-nya.
+- **Aturan stop pendek (tanpa double counting):** total stop pendek = `max(jatah per 100 km × jarak, Σ stop checkpoint)`. Stop checkpoint dipakai di km-nya masing-masing, dan sisanya (kalau ada) disebar rata per km. Total itu lalu dikali faktor stop skenario (±25%). Checkpoint tepat di start atau finish tidak menambah waktu.
+- **Mode tidur:**
+  - `interval`: tiap N jam riding.
+  - `planned`: di km tertentu dan/atau di checkpoint dengan menit tidur > 0.
+  - `both`: gabungan keduanya; counter interval di-reset setiap kali tidur.
+  - `none`: tanpa tidur.
+  - Tidur memulihkan 50% fatigue (placeholder).
+- **Malam:** posisi matahari dihitung sendiri pakai algoritma NOAA/Meeus (tanpa dependency runtime dan aman dipakai di worker). Hasilnya dites terhadap `suncalc`: sunrise/sunset dalam ±2 menit. Segmen dianggap malam kalau elevasi matahari < −0,833° di posisi dan jam segmen itu. Saat malam, power dikali faktor malam (default 90%) dan speed di-cap (default 45 km/h). **Dua angka ini placeholder, belum dikalibrasi.** Butuh waktu start; tanpa waktu start, efek malam tidak dihitung dan muncul peringatan.
+- Event (checkpoint/tidur) dijalankan di akhir segmen 100 m tempat event itu berada, jadi error posisinya ≤ 100 m.
+
 ## Back-test: cara baca hasilnya
 
 `pnpm backtest` mensimulasikan rute dari ride yang sudah direkam dengan power konstan (rata-rata atau NP dari file), tanpa fatigue, stop, atau tidur. Hasilnya dibandingkan dengan moving time aktual (interval < 3 km/h dihitung berhenti). Ini cuma menguji model kecepatan (CdA, Crr, massa, smoothing), bukan model stop atau fatigue. Error negatif artinya model terlalu optimis. FIT belum didukung; export dulu ke GPX.
