@@ -96,9 +96,50 @@ describe("beginner presets", () => {
   });
 
   it("invalid sleepHours throws ZodError", () => {
-    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 2 })).toThrow(ZodError);
-    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 0 })).toThrow(ZodError);
-    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 8 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 0.25 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 10.5 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 2.25 })).toThrow(ZodError);
+  });
+
+  it("sleepHours on a 0.5 h step, including 2 and 7.5, yields that exact duration", () => {
+    for (const h of [2, 7.5]) {
+      const r = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: h });
+      expect(r.settings.clockWake).toBe("");
+      expect(r.settings.sleepDurationMin).toBe(h * 60);
+      expect(r.settings.sleepMinDurationMin).toBe(h * 60);
+      expect(r.settings.sleepMaxDurationMin).toBe(h * 60);
+      const sim = run({ level: "sedang", restStyle: "tidur-malam", sleepHours: h });
+      expect(sim.sleepCount).toBeGreaterThan(0);
+      expect(sim.sleepTimeS / sim.sleepCount).toBe(h * 3600);
+    }
+  });
+
+  it("manual stopMinPer100Km replaces the rest-style base and is not divided by the level factor", () => {
+    for (const level of PRESET_LEVELS)
+      for (const restStyle of REST_STYLES) {
+        const r = beginnerPreset({ level, restStyle, stopMinPer100Km: 200 });
+        expect(r.settings.stopMinPer100Km).toBe(200);
+        expect(r.meta.confidence).toBe("perkiraan kasar");
+        expect(r.meta.notes.join(" ")).toContain("Stop pendek 200 mnt/100 km: input pengguna.");
+        expect(r.meta.notes.join(" ")).not.toContain("Sering berhenti: stop 253");
+      }
+    // Without a manual rate, kencang still divides the rest-style base.
+    expect(beginnerPreset({ level: "kencang", restStyle: "tidur-malam" }).settings.stopMinPer100Km).not.toBe(
+      beginnerPreset({ level: "sedang", restStyle: "tidur-malam" }).settings.stopMinPer100Km,
+    );
+  });
+
+  it("out-of-range stopMinPer100Km throws ZodError", () => {
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", stopMinPer100Km: -1 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", stopMinPer100Km: 601 })).toThrow(ZodError);
+  });
+
+  it("omitting stopMinPer100Km is the same as undefined and keeps the calibrated default", () => {
+    const a = beginnerPreset({ level: "sedang", restStyle: "tidur-malam" });
+    const b = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", stopMinPer100Km: undefined });
+    expect(b).toEqual(a);
+    expect(a.settings).toEqual(DEFAULT_PLANNER_SETTINGS);
+    expect(a.meta.confidence).toBe("dikalibrasi");
   });
 
   it("gas-terus + sleepHours replaces the 180 min placeholder and stays safety-only", () => {

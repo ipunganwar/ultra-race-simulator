@@ -199,7 +199,7 @@ Ada empat model stop yang diuji (`pnpm calibrate … --stop-models`). Tiap model
 
 ### Preset pemula (`beginnerPreset`)
 
-Ada tiga pilihan untuk pemula (`packages/engine/src/presets.ts`): level (santai / sedang / kencang), gaya istirahat (tidur-malam / gas-terus / sering-berhenti), dan opsional berat badan. Bisa juga pilih durasi tidur tetap (`sleepHours`: 1,5 / 3 / 4,5 / 6 jam). Pilihan itu diubah jadi setting planner lengkap yang sudah divalidasi zod, plus `meta.confidence`. Isinya `"dikalibrasi"` hanya untuk sedang + tidur-malam tanpa `sleepHours`; kombinasi lain (termasuk kalau durasi tidur dipilih) `"perkiraan kasar"`.
+Ada tiga pilihan untuk pemula (`packages/engine/src/presets.ts`): level (santai / sedang / kencang), gaya istirahat (tidur-malam / gas-terus / sering-berhenti), dan opsional berat badan. Bisa juga pilih durasi tidur tetap (`sleepHours`, kelipatan 0,5 jam dari 0,5 sampai 10; `SLEEP_HOUR_OPTIONS` 1,5 / 3 / 4,5 / 6 jam adalah saran chip) dan/atau stop pendek manual (`stopMinPer100Km`). Pilihan itu diubah jadi setting planner lengkap yang sudah divalidasi zod, plus `meta.confidence`. Isinya `"dikalibrasi"` hanya untuk sedang + tidur-malam tanpa `sleepHours` dan tanpa `stopMinPer100Km`; kombinasi lain (termasuk kalau durasi tidur atau stop pendek diisi manual) `"perkiraan kasar"`.
 
 **Data PBP 2023:**
 - **Sumber:** spreadsheet resmi "Palmarès Paris-Brest-Paris Randonneur 2023" dari Audax Club Parisien, diunduh sekali (diakses 2026-11-23).
@@ -231,8 +231,9 @@ Ekor lambat grup 90 jam terpotong batas waktu: 27% yang start tidak homologated.
 - **gas-terus:** jendela malam dimatikan (min riding 48 j). Rider cuma tidur kalau aturan safety melek 30 j kena, selama 180 mnt dengan durasi tetap.
   - Dasarnya: ride D melek ±22 j tanpa tidur, dan ride C gas terus di malam kedua.
   - 180 mnt itu **placeholder**, karena tidak ada data tidur singkat. Kalau `sleepHours` diisi, placeholder itu diganti durasi pilihan pengguna.
-- **sering-berhenti:** stop 253 mnt/100 km, yaitu stop non-tidur terukur di ride D, bukan 130. Aturan tidurnya sama dengan tidur-malam, termasuk `sleepHours`.
-- **`sleepHours` (opsional):** 1,5 / 3 / 4,5 / 6 jam (`SLEEP_HOUR_OPTIONS`). Semua kombinasi dengan durasi ini belum dikalibrasi.
+- **sering-berhenti:** stop 253 mnt/100 km, yaitu stop non-tidur terukur di ride D, bukan 130 (kecuali `stopMinPer100Km` diisi manual). Aturan tidurnya sama dengan tidur-malam, termasuk `sleepHours`.
+- **`sleepHours` (opsional):** kelipatan 0,5 jam dari 0,5 sampai 10 (`SLEEP_HOURS_MIN` / `MAX` / `STEP`). `SLEEP_HOUR_OPTIONS` (1,5 / 3 / 4,5 / 6 jam) hanya saran untuk chip di UI. Semua kombinasi dengan durasi ini belum dikalibrasi.
+- **`stopMinPer100Km` (opsional):** mengganti angka dasar gaya istirahat (130 atau 253) dan **tidak** dibagi faktor level, karena ini angka yang diketik pengguna. Rentangnya sama dengan `PlannerSettingsSchema.stopMinPer100Km`. Kalau diisi, confidence selalu `"perkiraan kasar"`, dengan catatan "Stop pendek X mnt/100 km: input pengguna."
 
 **Finish di ride B (581 km, aktual 57j41)**, base scenario. Angka dari `presets-fit.ts`:
 
