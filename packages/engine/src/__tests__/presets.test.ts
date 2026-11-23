@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, toSimulationInputs } from "../planner";
-import { FREQUENT_STOP_MIN_PER_100KM, PRESET_LEVELS, REST_STYLES, beginnerPreset, type BeginnerInput } from "../presets";
+import { FREQUENT_STOP_MIN_PER_100KM, PRESET_LEVELS, REST_STYLES, SLEEP_HOUR_OPTIONS, beginnerPreset, type BeginnerInput } from "../presets";
 import { parseGpx } from "../gpx";
 import { buildRoute } from "../route";
 import { simulate } from "../simulate";
@@ -59,5 +60,60 @@ describe("beginner presets", () => {
   it("massKg sets the rider mass and is validated", () => {
     expect(beginnerPreset({ level: "sedang", restStyle: "tidur-malam", massKg: 70 }).settings.riderMassKg).toBe(70);
     expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", massKg: 10 })).toThrow();
+  });
+
+  it("omitting sleepHours is the same as undefined and keeps the calibrated default", () => {
+    const a = beginnerPreset({ level: "sedang", restStyle: "tidur-malam" });
+    const b = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: undefined });
+    expect(b).toEqual(a);
+    expect(a.settings).toEqual(DEFAULT_PLANNER_SETTINGS);
+    expect(a.meta.confidence).toBe("dikalibrasi");
+  });
+
+  it("any explicit sleepHours is uncalibrated; sedang + tidur-malam included", () => {
+    for (const h of SLEEP_HOUR_OPTIONS) {
+      const r = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: h });
+      expect(r.meta.confidence).toBe("perkiraan kasar");
+      expect(r.meta.notes.join(" ")).toContain(`Tidur ${h} jam tiap malam: pilihan pengguna, belum dikalibrasi.`);
+      expect(r.settings.clockWake).toBe("");
+      expect(r.settings.sleepDurationMin).toBe(h * 60);
+      expect(r.settings.sleepMinDurationMin).toBe(h * 60);
+      expect(r.settings.sleepMaxDurationMin).toBe(h * 60);
+      // Night window itself is unchanged.
+      expect(r.settings.clockSleepStart).toBe(DEFAULT_PLANNER_SETTINGS.clockSleepStart);
+      expect(r.settings.clockWindowH).toBe(DEFAULT_PLANNER_SETTINGS.clockWindowH);
+      expect(r.settings.clockMinRidingH).toBe(DEFAULT_PLANNER_SETTINGS.clockMinRidingH);
+    }
+  });
+
+  it("each sleepHours option yields that exact duration per sleep, for every rest style", () => {
+    for (const restStyle of REST_STYLES)
+      for (const h of SLEEP_HOUR_OPTIONS) {
+        const r = run({ level: "sedang", restStyle, sleepHours: h });
+        expect(r.sleepCount).toBeGreaterThan(0);
+        expect(r.sleepTimeS / r.sleepCount).toBe(h * 3600);
+      }
+  });
+
+  it("invalid sleepHours throws ZodError", () => {
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 2 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 0 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", sleepHours: 8 })).toThrow(ZodError);
+  });
+
+  it("gas-terus + sleepHours replaces the 180 min placeholder and stays safety-only", () => {
+    const unset = beginnerPreset({ level: "sedang", restStyle: "gas-terus" }).settings;
+    expect(unset.sleepDurationMin).toBe(180);
+    expect(unset.sleepMinDurationMin).toBe(180);
+    expect(unset.sleepMaxDurationMin).toBe(DEFAULT_PLANNER_SETTINGS.sleepMaxDurationMin);
+    const set = beginnerPreset({ level: "sedang", restStyle: "gas-terus", sleepHours: 6 });
+    expect(set.settings.clockMinRidingH).toBe(48);
+    expect(set.settings.clockWake).toBe("");
+    expect(set.settings.sleepDurationMin).toBe(360);
+    expect(set.settings.sleepMinDurationMin).toBe(360);
+    expect(set.settings.sleepMaxDurationMin).toBe(360);
+    expect(set.meta.confidence).toBe("perkiraan kasar");
+    expect(set.meta.notes.join(" ")).toContain("Tidur 6 jam sekali setelah 30 jam melek: pilihan pengguna, belum dikalibrasi.");
+    expect(set.meta.notes.join(" ")).not.toContain("180 menit");
   });
 });
