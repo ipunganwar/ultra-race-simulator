@@ -3,11 +3,23 @@ import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, basePowerFromSettings,
 import { solveSpeedMs } from "../physics";
 
 describe("planner settings", () => {
-  it("defaults parse and map to engine inputs", () => {
+  it("defaults: speed mode with calibrated values, mapped to engine inputs", () => {
+    expect(DEFAULT_PLANNER_SETTINGS.pacingMode).toBe("speed");
     const { rider, strategy } = toSimulationInputs(DEFAULT_PLANNER_SETTINGS);
     expect(rider.massKg).toBe(84);
-    expect(rider.basePowerW).toBeCloseTo(220 * 0.65, 6);
-    expect(strategy.sleepAfterRidingHours).toBe(18);
+    // 24 km/h on flat at 84 kg, CdA 0.32, Crr 0.0045 ≈ 85 W at the crank.
+    expect(rider.basePowerW).toBeCloseTo(84.9, 1);
+    expect(rider.climbPowerFactor).toBeCloseTo(1.6, 9);
+    expect(rider.descentPowerFactor).toBeCloseTo(0.1, 9);
+    expect(rider.climbThresholdPct).toBe(1);
+    expect(rider.maxSpeedKmh).toBe(30);
+    expect(strategy.sleepAfterRidingHours).toBe(11);
+    expect(strategy.stopMinPer100Km).toBe(130);
+  });
+
+  it("power mode stays available", () => {
+    const { rider } = toSimulationInputs(PlannerSettingsSchema.parse({ pacingMode: "power", ftpW: 220, targetPctFtp: 65 }));
+    expect(rider.basePowerW).toBeCloseTo(143, 6);
   });
 
   it("speed fallback inverts the physics model", () => {

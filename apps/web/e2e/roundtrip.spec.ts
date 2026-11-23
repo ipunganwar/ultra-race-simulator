@@ -27,9 +27,17 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   await page.locator('input[type="datetime-local"]').fill("2026-12-01T05:00");
   await expect(arrivals).not.toContainText("+");
 
-  // Changing FTP re-runs the simulation in the worker.
-  await page.locator('input[name="ftpW"]').fill("300");
+  // Speed mode is the default (no power meter); changing flat speed re-runs the simulation in the worker.
+  await expect(page.locator('input[name="ftpW"]')).toHaveCount(0);
+  await page.locator('input[name="flatSpeedKmh"]').fill("28");
   await expect(base).not.toHaveText(baseBefore ?? "");
+  const speedTotal = (await base.textContent()) ?? "";
+  // Power mode is still available (FTP 300 × 65 % ≫ the 24–28 km/h equivalent → faster).
+  await page.getByRole("combobox", { name: "Mode pacing" }).selectOption("power");
+  await page.locator('input[name="ftpW"]').fill("300");
+  await expect(base).not.toHaveText(speedTotal);
+  await page.getByRole("combobox", { name: "Mode pacing" }).selectOption("speed");
+  await expect(base).toHaveText(speedTotal);
 
   // Invalid input is rejected by zod and shown on the field.
   await page.locator('input[name="riderMassKg"]').fill("5");
@@ -47,7 +55,7 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   // Reload: settings (localStorage) and route (IndexedDB) are restored.
   await page.reload();
   await expect(page.getByTestId("total-base")).toHaveText(/\d+j \d{2}m/);
-  await expect(page.locator('input[name="ftpW"]')).toHaveValue("300");
+  await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("28");
 
   test.info().annotations.push({ type: "console-errors", description: consoleErrors.join(" | ") || "none" });
   expect(consoleErrors.filter((e) => /worker/i.test(e))).toEqual([]);

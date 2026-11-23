@@ -27,23 +27,26 @@ const usesInterval = (d: Draft): boolean => d.sleepMode === "interval" || d.slee
 
 const RIDER_FIELDS: Field[] = [
   { key: "riderMassKg", label: "Massa rider (kg)", step: 0.5 },
-  { key: "bikeGearMassKg", label: "Sepeda + bawaan (kg)", step: 0.5 },
+  { key: "bikeGearMassKg", label: "Sepeda + bawaan (kg)", step: 0.5, hint: "kalibrasi pakai total 84 kg" },
+  { key: "flatSpeedKmh", label: "Speed datar di awal (km/h)", step: 0.5, hint: "kalibrasi: 24", show: (d) => d.pacingMode === "speed" },
   { key: "ftpW", label: "FTP (W)", step: 1, show: (d) => d.pacingMode === "power" },
   { key: "targetPctFtp", label: "Target % FTP", step: 1, hint: "placeholder", show: (d) => d.pacingMode === "power" },
-  { key: "flatSpeedKmh", label: "Speed datar (km/h)", step: 0.5, show: (d) => d.pacingMode === "speed" },
   { key: "cdA", label: "CdA (m²)", step: 0.005, hint: "typical 0.25–0.33" },
   { key: "crr", label: "Crr", step: 0.0005, hint: "typical 0.004–0.005" },
-  { key: "fatigueDecayPctPerHour", label: "Fatigue (%/jam)", step: 0.1, hint: "placeholder" },
-  { key: "maxSpeedKmh", label: "Max speed turunan (km/h)", step: 1 },
+  { key: "fatigueDecayPctPerHour", label: "Fatigue (%/jam riding)", step: 0.1, hint: "kalibrasi: 1.8" },
+  { key: "climbPowerPct", label: "Power tanjakan (% base)", step: 5, hint: "kalibrasi: 160" },
+  { key: "descentPowerPct", label: "Power turunan (% base)", step: 5, hint: "kalibrasi: 10" },
+  { key: "gradeThresholdPct", label: "Mulai tanjakan/turunan (± %)", step: 0.5, hint: "kalibrasi: 1" },
+  { key: "maxSpeedKmh", label: "Max speed (km/h)", step: 1, hint: "kalibrasi: 30 (ngerem di turunan)" },
 ];
 const STOP_FIELDS: Field[] = [
-  { key: "stopMinPer100Km", label: "Stop pendek (menit/100 km)", step: 1, hint: "placeholder; stop checkpoint ikut dihitung" },
-  { key: "sleepAfterRidingHours", label: "Tidur tiap (jam riding)", step: 1, show: usesInterval },
-  { key: "sleepDurationMin", label: "Durasi tidur interval (menit)", step: 5, show: usesInterval },
+  { key: "stopMinPer100Km", label: "Stop pendek (menit/100 km)", step: 1, hint: "kalibrasi: 130; stop checkpoint ikut dihitung" },
+  { key: "sleepAfterRidingHours", label: "Tidur tiap (jam riding)", step: 1, hint: "kalibrasi: 11", show: usesInterval },
+  { key: "sleepDurationMin", label: "Durasi tidur interval (menit)", step: 5, hint: "kalibrasi: 465", show: usesInterval },
   { key: "cutoffMarginMin", label: "Margin cutoff (menit)", step: 5, hint: "di bawah ini = tipis" },
 ];
 const NIGHT_FIELDS: Field[] = [
-  { key: "nightPowerPct", label: "Power malam (% normal)", step: 1, hint: "placeholder" },
+  { key: "nightPowerPct", label: "Power malam (% normal)", step: 1, hint: "kalibrasi: 89" },
   { key: "nightMaxSpeedKmh", label: "Max speed malam (km/h)", step: 1, hint: "placeholder" },
 ];
 const ALL_FIELDS = [...RIDER_FIELDS, ...STOP_FIELDS, ...NIGHT_FIELDS];
@@ -241,8 +244,8 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
           <label>
             Mode pacing
             <select value={draft.pacingMode} onChange={(e) => update({ ...draft, pacingMode: e.target.value === "speed" ? "speed" : "power" })}>
-              <option value="power">Power (FTP × %)</option>
               <option value="speed">Speed (tanpa power meter)</option>
+              <option value="power">Power (FTP × %)</option>
             </select>
           </label>
           {RIDER_FIELDS.map(numField)}

@@ -25,13 +25,13 @@ test("per-route plans, FIT upload, CSV import, event time zone", async ({ page }
   await page.locator('input[name="startLocal"]').fill("2026-12-01T16:00");
 
   // Route B (FIT, with course points) starts with an empty plan; rider settings are shared.
-  await page.locator('input[name="ftpW"]').fill("240");
+  await page.locator('input[name="flatSpeedKmh"]').fill("26");
   await page.getByTestId("gpx-input").setInputFiles(FIT);
   await expect(page.getByTestId("current-route")).toContainText("ride-small.fit (FIT)");
   await expect(result).toContainText(/(19|20)\.\d km/);
   await expect(rows).toHaveCount(0);
   await expect(page.locator('input[name="startLocal"]')).toHaveValue("");
-  await expect(page.locator('input[name="ftpW"]')).toHaveValue("240");
+  await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("26");
   await page.getByRole("button", { name: /Ambil dari waypoint GPX\/FIT \(2\)/ }).click();
   await expect(rows.nth(0).locator('input[name="cp-name"]')).toHaveValue("CP FIT A");
   await expect(page.getByTestId("route-row")).toHaveCount(2);
@@ -100,7 +100,7 @@ test("migrates v1 data (settings blob with checkpoints + last GPX in IndexedDB)"
     localStorage.clear();
     localStorage.setItem(
       "urs:settings:v1",
-      JSON.stringify({ schemaVersion: 1, ftpW: 250, startLocal: "2026-12-01T06:00", checkpoints: [{ id: "old1", name: "Legacy CP", km: 12 }] }),
+      JSON.stringify({ schemaVersion: 1, pacingMode: "power", ftpW: 250, startLocal: "2026-12-01T06:00", checkpoints: [{ id: "old1", name: "Legacy CP", km: 12 }] }),
     );
     await new Promise<void>((resolve, reject) => {
       const req = indexedDB.open("keyval-store");

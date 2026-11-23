@@ -23,8 +23,13 @@ pnpm test              # unit test engine (Vitest)
 pnpm typecheck         # tsc strict di semua package
 pnpm build             # build production web ke apps/web/dist
 
-# Back-test model terhadap ride yang sudah direkam (GPX dengan <time>, power opsional)
-pnpm backtest path/ke/ride.gpx --mass 85 [--cda 0.32] [--crr 0.0045] [--np] [--power 180] [--json]
+# Back-test model terhadap ride yang sudah direkam (GPX/FIT dengan waktu; power opsional)
+pnpm backtest path/ke/ride.fit --mass 85 [--cda 0.32] [--crr 0.0045] [--np] [--power 180] [--json]
+# Tanpa power meter (speed mode), plus prediksi elapsed time:
+pnpm backtest ride.fit --mass 84 --flat-speed 24 --fatigue 1.8 --climb-pct 160 --descent-pct 10 --threshold 1 --max-speed 30 \
+  --stops 130 --sleep-after 11 --sleep-min 465 --night-pct 89
+# Kalibrasi speed mode dari beberapa ride + leave-one-out (simpan file pribadi di data/private/, folder ini di-gitignore)
+pnpm calibrate data/private/*.fit data/private/*.gpx [--mass 84] [--long-stop 60] [--json data/private/report.json]
 
 # Browser test (Playwright; Chromium di-install di dalam node_modules project)
 pnpm e2e:install       # sekali saja
@@ -101,4 +106,50 @@ Start, cutoff jam dinding, jam tiba, dan sunrise/sunset ditampilkan dalam time z
 
 ## Back-test: cara baca hasilnya
 
-`pnpm backtest` mensimulasikan rute dari ride yang sudah direkam dengan power konstan (rata-rata atau NP dari file), tanpa fatigue, stop, atau tidur. Hasilnya dibandingkan dengan moving time aktual (interval < 3 km/h dihitung berhenti). Ini cuma menguji model kecepatan (CdA, Crr, massa, smoothing), bukan model stop atau fatigue. Error negatif artinya model terlalu optimis. FIT belum didukung; export dulu ke GPX.
+`pnpm backtest` mensimulasikan rute dari ride yang sudah direkam dengan power konstan (rata-rata atau NP dari file), tanpa fatigue, stop, atau tidur. Hasilnya dibandingkan dengan moving time aktual (interval < 3 km/h dihitung berhenti). Ini cuma menguji model kecepatan (CdA, Crr, massa, smoothing), bukan model stop atau fatigue. Error negatif artinya model terlalu optimis. Untuk ride tanpa power, pakai `--flat-speed` (speed mode). Kalau ditambah `--stops`, prediksi elapsed time (stop, tidur interval, efek malam) juga ikut dibandingkan.
+
+## Kalibrasi (speed mode, tanpa power meter)
+
+Default planner sekarang memakai **speed mode**. Angka yang ditandai "kalibrasi" di form diambil dari 3 ride asli pemilik app. File-nya ada di `data/private/` dan tidak pernah di-commit.
+
+| Ride | Jarak | Elapsed | Moving | Stop | Long stop (≥ 60 mnt) |
+|---|---|---|---|---|---|
+| A (FIT) | 218 km | 14j41 | 10j33 | 28% | tidak ada |
+| B (FIT) | 581 km | 57j41 | 27j35 | 52% | 535 mnt setelah 12,1 j riding, 484 mnt setelah 21,2 j (malam hari, rekaman di-pause) |
+| C (GPX) | 499 km | 41j44 | 24j29 | 41% | 375 mnt setelah 12,4 j (malam hari, rekaman di-pause) |
+
+**Cara kerja `pnpm calibrate`** (`packages/engine/src/calibrate.ts`):
+- Interval < 3 km/h dihitung berhenti.
+- Gap rekaman > 10 menit dipecah: jarak ÷ median speed ride dihitung riding, sisanya berhenti.
+- Stop yang dipisah riding < 2 menit digabung jadi satu stop.
+- Speed per kelas grade dihitung di bin 100 m, elevasinya di-smooth dengan cara yang sama seperti engine.
+- Fatigue = regresi linear speed datar (|grade| < 1%) terhadap jam riding. Hasilnya dikonversi ke power lewat elastisitas fisika di 24 km/h (≈ 2,4).
+- Faktor tanjakan, faktor turunan, threshold grade, dan max speed di-fit ke speed per kelas grade, **bukan** ke total waktu.
+- Setiap ride diprediksi pakai parameter hasil fit dari **ride lain** (leave-one-out).
+
+**Hasil leave-one-out** (asumsi total massa 84 kg, CdA 0,32, Crr 0,0045):
+
+| Ride yang diprediksi | Moving | Elapsed | Range skenario berisi aktual? | Default lama (power 143 W) |
+|---|---|---|---|---|
+| A 218 km | +1,7% | +6,2% | ya (14j04–17j10) | moving −22%, elapsed −39% |
+| B 581 km | +0,4% | −9,1% | ya (45j43–59j25) | moving −24%, elapsed −58% |
+| C 499 km | −5,3% | +22,1% | **tidak** (model tidur 2×, aktual 1×) | moving −26%, elapsed −49% |
+
+**Default hasil gabungan 3 ride:**
+- speed datar di awal: 24 km/h (≈ 85 W);
+- fatigue: 1,8 %/jam riding (speed datar turun 0,6–1,0 %/jam);
+- power tanjakan 160% dan power turunan 10%, mulai dari grade ±1%;
+- max speed: 30 km/h;
+- stop pendek: 130 mnt/100 km;
+- tidur: tiap 11 jam riding, 465 mnt;
+- power malam: 89% (speed datar malam 4–7% lebih lambat).
+
+**Batasan, harus dibaca:**
+- Tiga ride itu bukti yang lemah.
+- Fatigue tercampur dengan malam, panas, angin, dan medan.
+- Massa rider tidak diketahui, sehingga faktor tanjakan menyerap error massa. Kalau massa diubah, kecepatan tanjakan ikut berubah.
+- Max speed 30 adalah nilai terendah yang dicoba di grid.
+- Model tidur interval tidak bisa meniru pola "tidur malam jam 22–23": inilah sumber error elapsed terbesar (C +22%).
+- Ascent dari engine (smoothing 500 m) lebih rendah dari ascent perangkat. Contoh ride A: 1.255 m vs 1.899 m.
+- Semua angka tetap bisa diubah di form.
+

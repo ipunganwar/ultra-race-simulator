@@ -34,7 +34,10 @@ export const PlannedSleepSettingSchema = z.object({
 
 /**
  * User-facing planner settings (what the web form edits and what gets persisted/exported).
- * Defaults are TYPICAL or PLACEHOLDER values to calibrate — see schemas.ts for sources.
+ *
+ * Defaults marked CALIBRATED come from `pnpm calibrate` on the owner's 3 recorded rides (217, 581, 499 km,
+ * no power meter, 2025-12 … 2026-11), assuming rider+bike+gear 84 kg, CdA 0.32, Crr 0.0045 — see README
+ * "Kalibrasi". Three rides is weak evidence; every value stays editable. Others are TYPICAL/PLACEHOLDER.
  */
 export const PlannerSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -43,26 +46,36 @@ export const PlannerSettingsSchema = z.object({
   bikeGearMassKg: z.number().min(5).max(60).default(14),
   cdA: z.number().min(0.15).max(0.8).default(0.32),
   crr: z.number().min(0.001).max(0.03).default(0.0045),
-  /** "power": target = FTP × %. "speed": fallback for riders without a power meter. */
-  pacingMode: z.enum(["power", "speed"]).default("power"),
+  /** "speed" (default; owner rides without a power meter) or "power": target = FTP × %. */
+  pacingMode: z.enum(["power", "speed"]).default("speed"),
   ftpW: z.number().min(50).max(600).default(220),
   /** Target % of FTP for the event. Placeholder; ultra pacing is typically well below FTP. */
   targetPctFtp: z.number().min(30).max(100).default(65),
-  /** Speed-mode input: speed you can hold on flat road, no wind, km/h. */
-  flatSpeedKmh: z.number().min(10).max(50).default(25),
-  fatigueDecayPctPerHour: z.number().min(0).max(5).default(0.5),
-  stopMinPer100Km: z.number().min(0).max(240).default(20),
-  /** 0 = no sleep. */
-  sleepAfterRidingHours: z.number().min(0).max(72).default(18),
-  sleepDurationMin: z.number().min(0).max(720).default(90),
-  maxSpeedKmh: z.number().min(10).max(120).default(60),
+  /** Speed-mode input: flat-road speed at the START of the event (fatigue then lowers it), km/h. CALIBRATED (23.9). */
+  flatSpeedKmh: z.number().min(10).max(50).default(24),
+  /** Power-equivalent decay per riding hour. CALIBRATED: flat speed fell 0.6–1.0 %/h (≈1.8 %/h power). */
+  fatigueDecayPctPerHour: z.number().min(0).max(5).default(1.8),
+  /** Short stops (< 60 min), minutes per 100 km. CALIBRATED: 114–135 across the rides. */
+  stopMinPer100Km: z.number().min(0).max(240).default(130),
+  /** 0 = no sleep. CALIBRATED: long stops came after 12.1, 9.1 and 12.4 riding hours. */
+  sleepAfterRidingHours: z.number().min(0).max(72).default(11),
+  /** CALIBRATED: long stops were 535, 484 and 375 min (sleep + whatever else happened then). */
+  sleepDurationMin: z.number().min(0).max(720).default(465),
+  /** Speed cap (descents). CALIBRATED to 30 (lowest value searched; the rider brakes on descents). */
+  maxSpeedKmh: z.number().min(10).max(120).default(30),
+  /** Power on climbs, % of base. CALIBRATED (fit on speed per grade bin): 160. */
+  climbPowerPct: z.number().min(50).max(200).default(160),
+  /** Power on descents, % of base. CALIBRATED: 10 (mostly coasting/braking). */
+  descentPowerPct: z.number().min(0).max(100).default(10),
+  /** Climb/descent factors apply from ±this grade. CALIBRATED: 1. */
+  gradeThresholdPct: z.number().min(0).max(10).default(1),
   sleepMode: z.enum(["interval", "planned", "both", "none"]).default("interval"),
   plannedSleeps: z.array(PlannedSleepSettingSchema).default([]),
   /** Route-specific (stored per route, see ROUTE_PLAN_KEYS). */
   checkpoints: z.array(CheckpointSettingSchema).default([]),
   nightEnabled: z.boolean().default(true),
-  /** Power while dark, % of normal. PLACEHOLDER. */
-  nightPowerPct: z.number().min(50).max(100).default(90),
+  /** Power while dark, % of normal. CALIBRATED: night flat speed 4–7 % lower on the 2 multi-day rides (≈89 %); confounded with fatigue. */
+  nightPowerPct: z.number().min(50).max(100).default(89),
   /** Speed cap while dark, km/h. PLACEHOLDER. */
   nightMaxSpeedKmh: z.number().min(10).max(120).default(45),
   /** Flag arrivals with less slack than this before a cutoff. */
@@ -196,6 +209,10 @@ export function toSimulationInputs(
       crr: s.crr,
       maxSpeedKmh: s.maxSpeedKmh,
       fatigueDecayPctPerHour: s.fatigueDecayPctPerHour,
+      climbPowerFactor: s.climbPowerPct / 100,
+      descentPowerFactor: s.descentPowerPct / 100,
+      climbThresholdPct: s.gradeThresholdPct,
+      descentThresholdPct: s.gradeThresholdPct,
     },
     strategy,
     warnings,

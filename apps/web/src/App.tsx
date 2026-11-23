@@ -239,7 +239,7 @@ export function App() {
           Import settings
           <input type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
         </label>
-        <span className="hint">Default CdA/Crr itu typical value; fatigue, stop, dan sleep masih placeholder. Kalibrasi pakai `pnpm backtest`.</span>
+        <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
       </div>
 
       {busy && <p>Menghitung…</p>}
