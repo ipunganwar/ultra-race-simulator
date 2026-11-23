@@ -1,132 +1,158 @@
-import { useState, type ChangeEvent } from "react";
-import type { ScenarioName, SegmentResult } from "@urs/engine";
+import { Suspense, lazy, useEffect, useRef, useState, type ChangeEvent } from "react";
+import type { PlannerSettings, ScenarioName } from "@urs/engine";
+import { ArrivalTable, fmtDuration } from "./ArrivalTable";
+import { SettingsForm } from "./SettingsForm";
 import { getSim } from "./simClient";
 import type { RunOutput } from "./sim.worker";
+import { clearGpx, downloadText, exportSettingsJson, importSettingsJson, loadGpx, loadSettings, saveGpx, saveSettings } from "./storage";
+
+// MapLibre + uPlot are large; load them only once there is a result to show.
+const RouteMap = lazy(() => import("./RouteMap").then((m) => ({ default: m.RouteMap })));
+const ElevationChart = lazy(() => import("./ElevationChart").then((m) => ({ default: m.ElevationChart })));
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
-
-function fmtDuration(s: number): string {
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return `${h} j ${String(m).padStart(2, "0")} m`;
-}
-
-/** Aggregate fine segments into fixed-length blocks for a readable pacing table. */
-function blocks(segments: SegmentResult[], blockM: number) {
-  const out: { fromKm: number; toKm: number; avgGrade: number; avgPowerW: number; speedKmh: number; timeS: number }[] = [];
-  let cur: SegmentResult[] = [];
-  const flush = (): void => {
-    const first = cur[0];
-    const last = cur[cur.length - 1];
-    if (!first || !last) return;
-    const len = last.endM - first.startM;
-    const t = cur.reduce((a, s) => a + s.timeS, 0);
-    out.push({
-      fromKm: first.startM / 1000,
-      toKm: last.endM / 1000,
-      avgGrade: cur.reduce((a, s) => a + s.gradePct * (s.endM - s.startM), 0) / len,
-      avgPowerW: cur.reduce((a, s) => a + s.powerW * s.timeS, 0) / t,
-      speedKmh: (len / t) * 3.6,
-      timeS: t,
-    });
-    cur = [];
-  };
-  for (const s of segments) {
-    cur.push(s);
-    if (s.endM - (cur[0]?.startM ?? 0) >= blockM) flush();
-  }
-  flush();
-  return out;
-}
-
 const SCENARIOS: ScenarioName[] = ["optimistic", "base", "conservative"];
 
 export function App() {
-  const [massKg, setMassKg] = useState("85");
-  const [powerW, setPowerW] = useState("150");
+  const [settings, setSettings] = useState<PlannerSettings>(loadSettings);
+  const [gpx, setGpx] = useState<{ name: string; xml: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [out, setOut] = useState<RunOutput | null>(null);
+  const runId = useRef(0);
 
-  async function onFile(e: ChangeEvent<HTMLInputElement>): Promise<void> {
+  // Restore the last GPX from IndexedDB.
+  useEffect(() => {
+    loadGpx()
+      .then((g) => {
+        if (g) setGpx((cur) => cur ?? { name: g.name, xml: g.xml });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => saveSettings(settings), [settings]);
+
+  // Re-simulate (debounced) whenever the route or valid settings change. Latest run wins.
+  useEffect(() => {
+    if (!gpx) return;
+    const id = ++runId.current;
+    const t = setTimeout(() => {
+      setBusy(true);
+      getSim()
+        .run(gpx.xml, settings)
+        .then((res) => {
+          if (id !== runId.current) return;
+          setOut(res);
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (id !== runId.current) return;
+          setOut(null);
+          setError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (id === runId.current) setBusy(false);
+        });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [gpx, settings]);
+
+  async function onGpxFile(e: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = e.target.files?.[0];
     if (!file) return;
-    setError(null);
-    setOut(null);
     if (file.size > MAX_FILE_BYTES) {
       setError("File terlalu besar (maks 100 MB).");
       return;
     }
-    setBusy(true);
+    const xml = await file.text();
+    setGpx({ name: file.name, xml });
+    saveGpx({ name: file.name, xml, savedAt: new Date().toISOString() }).catch(() => undefined);
+  }
+
+  async function onImport(e: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
     try {
-      const xml = await file.text();
-      const res = await getSim().run(xml, { massKg: Number(massKg), basePowerW: Number(powerW) }, {});
-      setOut(res);
+      setSettings(importSettingsJson(await file.text()));
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   }
 
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", maxWidth: 880, margin: "2rem auto", padding: "0 1rem" }}>
-      <h1>Ultra Race Simulator</h1>
-      <p>Upload GPX → estimasi finish time + pacing. Semua dihitung di browser kamu; file tidak di-upload ke server.</p>
+    <main>
+      <header>
+        <h1>Ultra Race Simulator</h1>
+        <p className="hint">Semua dihitung di browser kamu. File GPX tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
+      </header>
 
-      <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "end" }}>
-        <label>
-          Massa total (kg)
-          <br />
-          <input type="number" value={massKg} onChange={(e) => setMassKg(e.target.value)} />
-        </label>
-        <label>
-          Base power (W)
-          <br />
-          <input type="number" value={powerW} onChange={(e) => setPowerW(e.target.value)} />
-        </label>
+      <section className="row">
         <label>
           File GPX
-          <br />
-          <input type="file" accept=".gpx,application/gpx+xml" onChange={(e) => void onFile(e)} disabled={busy} />
+          <input type="file" accept=".gpx,application/gpx+xml" onChange={(e) => void onGpxFile(e)} data-testid="gpx-input" />
         </label>
+        {gpx && (
+          <span className="hint">
+            Route: {gpx.name}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setGpx(null);
+                setOut(null);
+                void clearGpx();
+              }}
+            >
+              Hapus
+            </button>
+          </span>
+        )}
+      </section>
+
+      <SettingsForm value={settings} onValidChange={setSettings} />
+      <div className="row">
+        <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
+          Export settings (JSON)
+        </button>
+        <label className="button">
+          Import settings
+          <input type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
+        </label>
+        <span className="hint">Default CdA/Crr itu typical value; fatigue, stop, dan sleep masih placeholder. Kalibrasi pakai `pnpm backtest`.</span>
       </div>
-      <p style={{ fontSize: 12, opacity: 0.7 }}>
-        Parameter lain (CdA, Crr, fatigue, stop, sleep) masih pakai default placeholder dari engine — wajib dikalibrasi.
-      </p>
 
       {busy && <p>Menghitung…</p>}
-      {error && <p style={{ color: "crimson" }}>Error: {error}</p>}
+      {error && <p className="err">Error: {error}</p>}
 
       {out && (
-        <section>
-          <h2>{out.name ?? "Route"}</h2>
+        <section data-testid="result">
+          <h2>{out.name ?? gpx?.name ?? "Route"}</h2>
           <p>
-            {(out.result.distanceM / 1000).toFixed(1)} km · ascent {Math.round(out.result.ascentM)} m · {out.pointCount} titik
-            · {out.waypointCount} waypoint
+            {(out.distanceM / 1000).toFixed(1)} km · ascent {Math.round(out.ascentM)} m · base power {Math.round(out.basePowerW)} W · {out.pointCount} titik
           </p>
-          <table cellPadding={6}>
+          <table className="num" data-testid="scenarios">
             <thead>
               <tr>
-                <th align="left">Skenario</th>
-                <th align="right">Moving</th>
-                <th align="right">Stop</th>
-                <th align="right">Sleep</th>
-                <th align="right">Total</th>
+                <th>Skenario</th>
+                <th>Moving</th>
+                <th>Stop</th>
+                <th>Tidur</th>
+                <th>Total</th>
               </tr>
             </thead>
             <tbody>
               {SCENARIOS.map((k) => {
-                const s = out.result.scenarios[k];
+                const s = out.scenarios[k];
                 return (
                   <tr key={k}>
                     <td>{k}</td>
-                    <td align="right">{fmtDuration(s.movingTimeS)}</td>
-                    <td align="right">{fmtDuration(s.stopTimeS)}</td>
-                    <td align="right">
+                    <td>{fmtDuration(s.movingTimeS)}</td>
+                    <td>{fmtDuration(s.stopTimeS)}</td>
+                    <td>
                       {fmtDuration(s.sleepTimeS)} ({s.sleepCount}×)
                     </td>
-                    <td align="right">
+                    <td data-testid={`total-${k}`}>
                       <b>{fmtDuration(s.totalTimeS)}</b>
                     </td>
                   </tr>
@@ -134,40 +160,21 @@ export function App() {
               })}
             </tbody>
           </table>
-
-          {out.result.warnings.length > 0 && (
-            <ul>
-              {out.result.warnings.slice(0, 10).map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
+          {out.warnings.length > 0 && (
+            <details>
+              <summary>{out.warnings.length} warning</summary>
+              <ul>
+                {out.warnings.slice(0, 20).map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </details>
           )}
-
-          <h3>Pacing per 10 km (skenario base)</h3>
-          <table cellPadding={4}>
-            <thead>
-              <tr>
-                <th align="left">Km</th>
-                <th align="right">Grade</th>
-                <th align="right">Power</th>
-                <th align="right">Speed</th>
-                <th align="right">Waktu</th>
-              </tr>
-            </thead>
-            <tbody>
-              {blocks(out.result.segments, 10_000).map((b) => (
-                <tr key={b.fromKm}>
-                  <td>
-                    {b.fromKm.toFixed(0)}–{b.toKm.toFixed(0)}
-                  </td>
-                  <td align="right">{b.avgGrade.toFixed(1)}%</td>
-                  <td align="right">{Math.round(b.avgPowerW)} W</td>
-                  <td align="right">{b.speedKmh.toFixed(1)} km/h</td>
-                  <td align="right">{fmtDuration(b.timeS)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Suspense fallback={<p className="hint">Memuat peta &amp; grafik…</p>}>
+            <RouteMap track={out.track} />
+            <ElevationChart profile={out.profile} />
+          </Suspense>
+          <ArrivalTable marks={out.marks} startLocal={settings.startLocal} />
         </section>
       )}
     </main>

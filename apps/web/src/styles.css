@@ -1,0 +1,16 @@
+:root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; }
+.hint { font-size: 12px; opacity: 0.7; }
+.err { color: crimson; display: block; }
+.row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; margin: 0.75rem 0; }
+.settings { border: 1px solid #8884; border-radius: 8px; padding: 0.75rem 1rem; }
+.settings .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem; }
+.settings label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.settings input, .settings select { padding: 4px 6px; }
+input[aria-invalid="true"] { outline: 2px solid crimson; }
+label.button { border: 1px solid #8886; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 13px; }
+table.num { border-collapse: collapse; margin: 0.5rem 0; }
+table.num th, table.num td { padding: 4px 10px; text-align: right; border-bottom: 1px solid #8883; }
+table.num th:first-child, table.num td:first-child { text-align: left; }
+.map { height: 380px; border-radius: 8px; margin: 1rem 0; }
+.chart { width: 100%; margin: 1rem 0; }
