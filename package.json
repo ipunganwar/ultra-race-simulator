@@ -10,6 +10,9 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "backtest": "pnpm --filter @urs/engine backtest"
+    "backtest": "pnpm --filter @urs/engine backtest",
+    "e2e": "pnpm --filter @urs/web e2e",
+    "e2e:install": "pnpm --filter @urs/web e2e:install",
+    "e2e:prod": "pnpm --filter @urs/web e2e:prod"
   }
 }
