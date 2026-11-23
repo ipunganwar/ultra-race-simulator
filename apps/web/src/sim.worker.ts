@@ -4,11 +4,14 @@ import {
   PlannerSettingsSchema,
   basePowerFromSettings,
   buildRoute,
-  parseGpx,
+  importCheckpointCsv,
+  parseRouteFile,
   simulate,
   snapWaypointsToRoute,
   toSimulationInputs,
   type CheckpointResult,
+  type CsvImportResult,
+  type RouteFormat,
   type DistanceMark,
   type PlannerSettingsInput,
   type Route,
@@ -31,8 +34,15 @@ export interface WaypointCheckpoint {
   offsetM: number;
 }
 
+export interface RouteSource {
+  /** Stable route id (hash of the bytes). */
+  id: string;
+  bytes: Uint8Array;
+}
+
 export interface RunOutput {
   name?: string;
+  format: RouteFormat;
   pointCount: number;
   distanceM: number;
   ascentM: number;
@@ -55,7 +65,8 @@ const MAX_CHART_POINTS = 3000;
 const MAX_TRACK_POINTS = 5000;
 
 interface Cached {
-  xml: string;
+  id: string;
+  format: RouteFormat;
   route: Route;
   name?: string;
   pointCount: number;
@@ -66,13 +77,14 @@ interface Cached {
 // Cache the parsed route: settings change far more often than the GPX.
 let cache: Cached | null = null;
 
-function routeFor(xml: string): Cached {
-  if (cache?.xml === xml) return cache;
-  const gpx = parseGpx(xml);
+function routeFor(src: RouteSource): Cached {
+  if (cache?.id === src.id) return cache;
+  const gpx = parseRouteFile(src.bytes);
   const route = buildRoute(gpx.points);
   const snap = snapWaypointsToRoute(route, gpx.waypoints);
   const next: Cached = {
-    xml,
+    id: src.id,
+    format: gpx.format,
     route,
     pointCount: gpx.points.length,
     warnings: [...gpx.warnings],
@@ -85,9 +97,14 @@ function routeFor(xml: string): Cached {
 }
 
 const api = {
-  run(xml: string, settingsInput: PlannerSettingsInput): RunOutput {
+  /** Parse + place checkpoints from CSV text; lat/lon rows need the route. */
+  importCsv(src: RouteSource | null, text: string): CsvImportResult {
+    return importCheckpointCsv(text, src ? routeFor(src).route : null);
+  },
+
+  run(src: RouteSource, settingsInput: PlannerSettingsInput): RunOutput {
     const settings = PlannerSettingsSchema.parse(settingsInput);
-    const c = routeFor(xml);
+    const c = routeFor(src);
     const { rider, strategy, warnings } = toSimulationInputs(settings);
     const sim = simulate(c.route, rider, strategy, { markEveryM: 10_000 });
 
@@ -112,6 +129,7 @@ const api = {
     if (c.route.endLat !== undefined && c.route.endLon !== undefined) track.push([c.route.endLon, c.route.endLat]);
 
     const out: RunOutput = {
+      format: c.format,
       pointCount: c.pointCount,
       distanceM: sim.distanceM,
       ascentM: sim.ascentM,

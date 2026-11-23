@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { PlannerSettingsSchema, type PlannerSettings } from "@urs/engine";
+import { useMemo, useState, type ChangeEvent } from "react";
+import { PlannerSettingsSchema, fmtCsvIssue, hostTimeZone, type CsvImportResult, type PlannerSettings } from "@urs/engine";
 import type { WaypointCheckpoint } from "./sim.worker";
 
 type NonNumericKey =
   | "pacingMode"
   | "startLocal"
+  | "timeZone"
   | "schemaVersion"
   | "sleepMode"
   | "plannedSleeps"
@@ -66,6 +67,7 @@ interface Draft {
   num: Record<NumericKey, string>;
   pacingMode: PlannerSettings["pacingMode"];
   startLocal: string;
+  timeZone: string;
   sleepMode: SleepMode;
   nightEnabled: boolean;
   checkpoints: CpDraft[];
@@ -82,6 +84,7 @@ function toDraft(s: PlannerSettings): Draft {
     num,
     pacingMode: s.pacingMode,
     startLocal: s.startLocal,
+    timeZone: s.timeZone,
     sleepMode: s.sleepMode,
     nightEnabled: s.nightEnabled,
     checkpoints: s.checkpoints.map((c) => ({
@@ -105,6 +108,7 @@ function toCandidate(d: Draft, base: PlannerSettings): Record<string, unknown> {
     ...base,
     pacingMode: d.pacingMode,
     startLocal: d.startLocal,
+    timeZone: d.timeZone.trim(),
     sleepMode: d.sleepMode,
     nightEnabled: d.nightEnabled,
     checkpoints: d.checkpoints.map((cp) => ({
@@ -130,9 +134,23 @@ interface Props {
   /** GPX waypoints snapped to the current route. */
   waypointCheckpoints: WaypointCheckpoint[];
   skippedWaypoints: { name: string; offsetM: number }[];
+  /** Parse a checkpoint CSV against the current route (worker). */
+  onImportCsv: (text: string) => Promise<CsvImportResult>;
+  /** Label of the route this plan belongs to, or null when no route is open. */
+  routeName: string | null;
 }
 
-export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippedWaypoints }: Props) {
+const ZONES: string[] = (() => {
+  try {
+    return Intl.supportedValuesOf("timeZone");
+  } catch {
+    return [];
+  }
+})();
+
+export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippedWaypoints, onImportCsv, routeName }: Props) {
+  const [csvMsg, setCsvMsg] = useState<{ ok?: string; errors?: string[]; warnings?: string[] } | null>(null);
+  const hostTz = useMemo(hostTimeZone, []);
   const [draft, setDraft] = useState<Draft>(() => toDraft(value));
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
   const [syncedFrom, setSyncedFrom] = useState(value);
@@ -156,6 +174,38 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
       for (const issue of r.error.issues) e[issue.path.join(".")] ??= issue.message;
       setErrors(e);
     }
+  }
+
+  async function onCsv(e: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      setCsvMsg({ errors: ["File terlalu besar (maks 256 KB)."] });
+      return;
+    }
+    const res = await onImportCsv(await file.text());
+    const warnings = res.warnings.map(fmtCsvIssue);
+    if (res.errors.length > 0) {
+      setCsvMsg({ errors: res.errors.map(fmtCsvIssue), warnings });
+      return;
+    }
+    if (draft.checkpoints.length > 0 && !window.confirm(`Ganti ${draft.checkpoints.length} checkpoint yang ada dengan ${res.checkpoints.length} dari CSV?`)) return;
+    const next: Draft = {
+      ...draft,
+      checkpoints: res.checkpoints.map((c) => ({
+        id: newId("csv"),
+        name: c.name,
+        km: String(c.km),
+        stopMin: String(c.stopMin),
+        sleepMin: String(c.sleepMin),
+        cutoffKind: c.cutoffKind,
+        cutoffElapsedH: c.cutoffElapsedH === undefined ? "" : String(c.cutoffElapsedH),
+        cutoffLocal: c.cutoffLocal ?? "",
+      })),
+    };
+    update(next);
+    setCsvMsg({ ok: `${res.checkpoints.length} checkpoint diimpor dari ${file.name}.`, warnings });
   }
 
   const setCp = (i: number, patch: Partial<CpDraft>): void =>
@@ -195,13 +245,38 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
               <option value="speed">Speed (tanpa power meter)</option>
             </select>
           </label>
+          {RIDER_FIELDS.map(numField)}
+        </div>
+      </fieldset>
+
+      <fieldset className="settings" aria-label="Event">
+        <legend>Event {routeName ? <small className="hint">· disimpan untuk rute "{routeName}"</small> : <small className="hint">· belum ada rute; dipakai untuk rute baru berikutnya</small>}</legend>
+        <div className="grid">
           <label>
-            Start (waktu lokal)
+            Start (jam lokal event)
             <input type="datetime-local" name="startLocal" value={draft.startLocal} onChange={(e) => update({ ...draft, startLocal: e.target.value })} />
             {err("startLocal")}
           </label>
-          {RIDER_FIELDS.map(numField)}
+          <label>
+            Time zone event
+            <small className="hint"> · kosong = {hostTz}</small>
+            <input
+              name="timeZone"
+              list="tz-list"
+              placeholder={hostTz}
+              value={draft.timeZone}
+              onChange={(e) => update({ ...draft, timeZone: e.target.value })}
+              aria-invalid={Boolean(errors["timeZone"])}
+            />
+            <datalist id="tz-list">
+              {ZONES.map((z) => (
+                <option key={z} value={z} />
+              ))}
+            </datalist>
+            {err("timeZone")}
+          </label>
         </div>
+        <p className="hint">Start, cutoff jam dinding, dan jam tiba memakai time zone ini (bukan time zone perangkat). Pergantian DST ikut dihitung.</p>
       </fieldset>
 
       <fieldset className="settings" aria-label="Stop & tidur">
@@ -286,7 +361,7 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
                 })
               }
             >
-              Ambil dari waypoint GPX ({waypointCheckpoints.length})
+              Ambil dari waypoint GPX/FIT ({waypointCheckpoints.length})
             </button>
           )}
           <button
@@ -303,12 +378,38 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
           >
             + Checkpoint
           </button>
+          <label className="button">
+            Import CSV
+            <input type="file" accept=".csv,text/csv" name="cp-csv" hidden onChange={(e) => void onCsv(e)} />
+          </label>
           {skippedWaypoints.length > 0 && (
             <small className="hint" data-testid="skipped-waypoints">
               Waypoint dilewati (&gt; 2 km dari rute): {skippedWaypoints.map((s) => `${s.name} (${(s.offsetM / 1000).toFixed(1)} km)`).join(", ")}
             </small>
           )}
         </div>
+        {csvMsg?.ok && (
+          <p className="hint" data-testid="csv-result">
+            {csvMsg.ok}
+          </p>
+        )}
+        {csvMsg?.errors && (
+          <div className="warn" role="alert" data-testid="csv-errors">
+            <strong>CSV tidak diimpor ({csvMsg.errors.length} masalah):</strong>
+            <ul>
+              {csvMsg.errors.slice(0, 30).map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {csvMsg?.warnings && csvMsg.warnings.length > 0 && (
+          <ul className="hint">
+            {csvMsg.warnings.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        )}
         {draft.checkpoints.length > 0 && (
           <table className="cp-edit">
             <thead>
@@ -377,7 +478,7 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
             {errors[k]}
           </small>
         ))}
-        <p className="hint">Checkpoint disimpan bareng settings (belum per-rute). Stop di checkpoint ikut dihitung ke jatah stop pendek; total stop = max(jatah, total stop checkpoint).</p>
+        <p className="hint">Checkpoint, tidur terencana, start dan time zone disimpan per rute; data rider berlaku untuk semua rute. Format CSV: lihat README. Stop di checkpoint ikut dihitung ke jatah stop pendek; total stop = max(jatah, total stop checkpoint).</p>
       </fieldset>
     </div>
   );

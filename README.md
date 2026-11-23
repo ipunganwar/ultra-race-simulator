@@ -34,7 +34,47 @@ pnpm e2e:prod          # production build + preview
 
 ## Penyimpanan data
 
-Semua lokal di browser. Settings disimpan di `localStorage` (kecil, dibaca sinkron saat start, divalidasi zod). File GPX terakhir disimpan di IndexedDB (bisa berukuran MB). Settings bisa di-export/import sebagai JSON. Tile peta diambil dari OpenFreeMap, jadi area peta yang dilihat ikut ter-request ke server mereka.
+Semua data disimpan lokal di browser:
+- **Setting rider** (massa, CdA/Crr, pacing, fatigue, stop, malam) berlaku untuk semua rute dan disimpan di `localStorage` (`urs:settings:v2`). Saat dibaca, isinya divalidasi pakai zod.
+- **Rute** disimpan di IndexedDB, isinya byte file plus metadata. ID rute = SHA-256 dari isi file (diambil 64 bit pertama), jadi upload file yang sama akan membuka plan-nya lagi. Konsekuensinya, file yang di-export ulang (timestamp atau metadata berubah) dianggap rute baru.
+- **Plan per rute** (checkpoint, tidur terencana, mode tidur, start, time zone event, margin cutoff) disimpan di IndexedDB per ID rute. Daftar "Rute tersimpan" dipakai untuk membuka atau menghapus rute.
+- **Migrasi dari v1** (dulu checkpoint disimpan bareng settings dan hanya ada satu "GPX terakhir"): jalan otomatis sekali saja. GPX lama dijadikan rute tersimpan beserta plan v1-nya. Entry IndexedDB lama baru dihapus setelah data baru selesai ditulis, sedangkan blob `urs:settings:v1` dibiarkan sebagai backup. Kalau v1 punya checkpoint tapi tidak ada GPX, plan itu dipakai untuk rute baru pertama yang di-upload.
+- Settings bisa di-export/import sebagai JSON (setting rider + plan rute yang sedang dibuka).
+- Tile peta diambil dari OpenFreeMap, jadi area peta yang dilihat ikut ter-request ke server mereka.
+
+## File rute: GPX dan FIT
+
+Format dideteksi dari isi file (header `.FIT`), bukan dari ekstensi. FIT di-decode pakai decoder kecil buatan sendiri (`packages/engine/src/fitDecode.ts`) yang hanya membaca message `record` (posisi, waktu, altitude, power, HR) dan `course_point` (dipakai sebagai waypoint/checkpoint). Alasannya:
+- `fit-file-parser` 6.2.10 (MIT) gagal membaca file Garmin asli ("Invalid FIT data record header").
+- `@garmin/fitsdk` lisensinya membatasi redistribusi, padahal di web app kodenya ikut terkirim ke setiap browser.
+
+Decoder ini mendukung compressed timestamp header, developer field, big/little endian, dan chained file. CRC yang tidak cocok atau file yang terpotong cuma dilaporkan sebagai warning, tidak menggagalkan parsing. Batasnya 100 MB dan 2 juta record (placeholder). `fit-file-parser` tetap dipakai sebagai devDependency untuk membuat fixture dan cross-check di test. File FIT tanpa GPS (indoor) ditolak.
+
+## Import checkpoint dari CSV
+
+Contoh: [`docs/checkpoints-sample.csv`](docs/checkpoints-sample.csv).
+
+- **Delimiter** `,`, `;`, atau tab, dideteksi otomatis dari header. Desimal pakai koma (`12,5`) cuma diterima kalau delimiter-nya bukan koma (format Excel Indonesia). Field boleh pakai tanda kutip. Baris kosong dan baris yang diawali `#` diabaikan.
+- **Kolom** (header tidak case-sensitive, alias dalam kurung):
+  - `name` (nama, checkpoint): wajib.
+  - `km` (jarak, jarak_km, distance_km), **atau** `lat` + `lon` (lng, longitude). Lat/lon di-snap ke titik rute terdekat, maksimal 2 km. Kalau dua-duanya diisi, `km` yang dipakai.
+  - `cutoff`:
+    - kosong = tanpa cutoff;
+    - `36` / `36.5` / `+36` = jam sejak start;
+    - `+36:30` = 36 jam 30 menit sejak start;
+    - `2026-12-02 08:00` = jam dinding di **time zone event**.
+    - `08:00` tanpa tanggal **ditolak** karena ambigu.
+  - `stop_min` (stop) dan `sleep_min` (tidur): menit, 0–1440.
+  - Kolom lain diabaikan dengan peringatan.
+- **All-or-nothing:** kalau ada satu saja error, tidak ada yang diimpor dan semua error ditampilkan per baris dan kolom (contoh: `Baris 4, kolom cutoff: "08:00" ambigu …`). Import yang berhasil **mengganti** daftar checkpoint yang ada, setelah konfirmasi. Batasnya 256 KB dan 1000 baris.
+
+## Time zone event
+
+Start, cutoff jam dinding, jam tiba, dan sunrise/sunset ditampilkan dalam time zone event (IANA, contoh `Asia/Jakarta`). Field ini independen dari time zone perangkat; kalau dikosongkan, dipakai time zone perangkat. Konversinya cuma pakai `Intl` (tanpa database tz tambahan):
+- Jam yang tidak ada saat DST maju digeser ke sesudah lompatan.
+- Jam yang terjadi dua kali saat DST mundur memakai yang pertama.
+- Dua kasus di atas sama-sama memunculkan warning.
+- Durasi dihitung dalam jam nyata. Contoh: 20:00 → 08:00 di New York saat DST mundur = 13 jam.
 
 ## Model (ringkas)
 
@@ -45,11 +85,10 @@ Semua lokal di browser. Settings disimpan di `localStorage` (kecil, dibaca sinkr
 
 ## Strategi: checkpoint, tidur, malam
 
-- **Checkpoint** bisa diambil dari waypoint GPX (`<wpt>`) yang di-snap ke titik rute terdekat (maksimal 2 km dari rute; yang lebih jauh dilewati dan ditampilkan). Checkpoint juga bisa ditambah, diedit, atau dihapus manual. Tiap checkpoint punya stop (menit), tidur opsional (menit), dan cutoff opsional:
+- **Checkpoint** bisa diambil dari waypoint GPX (`<wpt>`) atau course point FIT, yang di-snap ke titik rute terdekat (maksimal 2 km dari rute; yang lebih jauh dilewati dan ditampilkan). Checkpoint juga bisa ditambah, diedit, atau dihapus manual. Tiap checkpoint punya stop (menit), tidur opsional (menit), dan cutoff opsional:
   - *elapsed*: jam sejak start.
-  - *clock*: jam lokal. Dikonversi pakai **timezone browser**; diasumsikan sama dengan timezone event.
+  - *clock*: jam dinding di time zone event (lihat bagian Time zone event).
 - Hasil per checkpoint: jam tiba di tiap skenario, sisa waktu terhadap cutoff, dan status `OK` / `tipis` (sisa < margin, default 60 menit) / `telat`. Kalau ada yang tipis atau telat, muncul peringatan.
-- Checkpoint disimpan bersama settings, bukan per file GPX. Ganti rute berarti cek ulang checkpoint-nya.
 - **Aturan stop pendek (tanpa double counting):** total stop pendek = `max(jatah per 100 km × jarak, Σ stop checkpoint)`. Stop checkpoint dipakai di km-nya masing-masing, dan sisanya (kalau ada) disebar rata per km. Total itu lalu dikali faktor stop skenario (±25%). Checkpoint tepat di start atau finish tidak menambah waktu.
 - **Mode tidur:**
   - `interval`: tiap N jam riding.

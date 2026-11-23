@@ -27,3 +27,5 @@ table.cp-edit input[type="number"] { width: 80px; }
 td.st-miss { color: crimson; font-weight: 600; }
 td.st-tight { color: #b45309; }
 tr.night td { background: rgba(30, 41, 90, 0.08); }
+details.routes { margin: 0.5rem 0; }
+details.routes tr.current td { font-weight: 600; }

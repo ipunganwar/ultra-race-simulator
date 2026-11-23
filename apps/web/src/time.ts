@@ -1,3 +1,5 @@
+import { hostTimeZone, zonedLocalToEpoch } from "@urs/engine";
+
 export function fmtDuration(s: number): string {
   if (!Number.isFinite(s)) return "-";
   const sign = s < 0 ? "−" : "";
@@ -11,18 +13,32 @@ export function fmtDuration(s: number): string {
   return `${sign}${h}j ${String(m).padStart(2, "0")}m`;
 }
 
-const clockFmt = new Intl.DateTimeFormat("id-ID", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-const timeFmt = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" });
+const fmts = new Map<string, { clock: Intl.DateTimeFormat; time: Intl.DateTimeFormat }>();
+function formatters(tz: string) {
+  let f = fmts.get(tz);
+  if (!f) {
+    f = {
+      clock: new Intl.DateTimeFormat("id-ID", { timeZone: tz, weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }),
+      time: new Intl.DateTimeFormat("id-ID", { timeZone: tz, hour: "2-digit", minute: "2-digit" }),
+    };
+    fmts.set(tz, f);
+  }
+  return f;
+}
 
-/** Local start (`YYYY-MM-DDTHH:mm`, parsed in the browser's time zone) → epoch ms, or NaN. */
-export const startMs = (startLocal: string): number => (startLocal ? new Date(startLocal).getTime() : NaN);
+/** Event zone, falling back to this device's zone when unset. */
+export const zoneOf = (tz: string): string => tz || hostTimeZone();
 
-/** Formatter for "seconds after start": clock time when a start is set, otherwise "+duration". */
-export function makeWhen(startLocal: string): (elapsedS: number) => string {
-  const start = startMs(startLocal);
+/** Local start (`YYYY-MM-DDTHH:mm`, wall clock in the event zone) → epoch ms, or NaN. */
+export const startMs = (startLocal: string, tz: string): number => (startLocal ? zonedLocalToEpoch(startLocal, zoneOf(tz)).epochMs : NaN);
+
+/** Formatter for "seconds after start": clock time in the event zone when a start is set, otherwise "+duration". */
+export function makeWhen(startLocal: string, tz: string): (elapsedS: number) => string {
+  const start = startMs(startLocal, tz);
+  const f = formatters(zoneOf(tz)).clock;
   return Number.isFinite(start)
-    ? (s: number) => (Number.isFinite(s) ? clockFmt.format(new Date(start + s * 1000)) : "-")
+    ? (s: number) => (Number.isFinite(s) ? f.format(new Date(start + s * 1000)) : "-")
     : (s: number) => `+${fmtDuration(s)}`;
 }
 
-export const fmtClock = (ms: number | null): string => (ms === null ? "-" : timeFmt.format(new Date(ms)));
+export const fmtClock = (ms: number | null, tz: string): string => (ms === null ? "-" : formatters(zoneOf(tz)).time.format(new Date(ms)));

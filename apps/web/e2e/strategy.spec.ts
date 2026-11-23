@@ -14,7 +14,7 @@ test("checkpoints from waypoints + manual, cutoff warning, night segments", asyn
   await expect(page.getByTestId("result")).toContainText("60.0 km");
 
   // Waypoints → checkpoints (far-away waypoint is skipped and reported).
-  await page.getByRole("button", { name: /Ambil dari waypoint GPX \(3\)/ }).click();
+  await page.getByRole("button", { name: /Ambil dari waypoint GPX\/FIT \(3\)/ }).click();
   const rows = page.getByTestId("cp-row");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0).locator('input[name="cp-name"]')).toHaveValue("CP1 Bogor");

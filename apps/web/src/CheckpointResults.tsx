@@ -7,11 +7,12 @@ const STATUS_LABEL: Record<CutoffStatus, string> = { none: "", ok: "OK", tight: 
 interface Props {
   checkpoints: CheckpointResult[];
   startLocal: string;
+  timeZone: string;
 }
 
-export function CheckpointResults({ checkpoints, startLocal }: Props) {
+export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) {
   if (checkpoints.length === 0) return null;
-  const when = makeWhen(startLocal);
+  const when = makeWhen(startLocal, timeZone);
   const risks = checkpoints
     .map((c) => ({
       c,

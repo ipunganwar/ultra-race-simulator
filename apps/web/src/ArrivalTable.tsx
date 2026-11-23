@@ -1,19 +1,20 @@
 import { useState } from "react";
 import type { DistanceMark, ScenarioName } from "@urs/engine";
-import { makeWhen, startMs } from "./time";
+import { makeWhen, startMs, zoneOf } from "./time";
 
 interface Props {
   marks: DistanceMark[];
   /** `YYYY-MM-DDTHH:mm` local, or "" when not set. */
   startLocal: string;
+  timeZone: string;
 }
 
 const SCENARIOS: ScenarioName[] = ["optimistic", "base", "conservative"];
 
-export function ArrivalTable({ marks, startLocal }: Props) {
+export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
   const [every, setEvery] = useState<10 | 50>(50);
-  const hasStart = Number.isFinite(startMs(startLocal));
-  const when = makeWhen(startLocal);
+  const hasStart = Number.isFinite(startMs(startLocal, timeZone));
+  const when = makeWhen(startLocal, timeZone);
   const last = marks[marks.length - 1];
   const rows = marks.filter((m) => m === last || Math.round(m.distM / 1000) % every === 0);
 
@@ -24,7 +25,8 @@ export function ArrivalTable({ marks, startLocal }: Props) {
         <select value={every} onChange={(e) => setEvery(e.target.value === "10" ? 10 : 50)} aria-label="Interval tabel tiba">
           <option value="10">10 km</option>
           <option value="50">50 km</option>
-        </select>
+        </select>{" "}
+        <small className="hint" data-testid="arrivals-tz">({zoneOf(timeZone)})</small>
       </h3>
       {!hasStart && <p className="hint">Isi waktu start buat lihat jam tiba dan efek malam. Sekarang yang ditampilkan durasi sejak start.</p>}
       <table className="num" data-testid="arrivals">
