@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { ZodError } from "zod";
-import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, toSimulationInputs } from "../planner";
-import { FREQUENT_STOP_MIN_PER_100KM, PRESET_LEVELS, REST_STYLES, SLEEP_HOUR_OPTIONS, beginnerPreset, type BeginnerInput } from "../presets";
+import { RHO_SEA_LEVEL, solveSpeedMs } from "../physics";
+import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, basePowerFromSettings, toSimulationInputs, totalMassKg } from "../planner";
+import {
+  CLIMB_REF_GRADE_PCT,
+  FREQUENT_STOP_MIN_PER_100KM,
+  PRESET_LEVELS,
+  REST_STYLES,
+  SLEEP_HOUR_OPTIONS,
+  beginnerPreset,
+  climbSpeedFromSettings,
+  stopRateFromTotalHours,
+  totalHoursFromStopRate,
+  type BeginnerInput,
+} from "../presets";
 import { parseGpx } from "../gpx";
 import { buildRoute } from "../route";
 import { simulate } from "../simulate";
@@ -157,4 +169,131 @@ describe("beginner presets", () => {
     expect(set.meta.notes.join(" ")).toContain("Tidur 6 jam sekali setelah 30 jam melek: pilihan pengguna, belum dikalibrasi.");
     expect(set.meta.notes.join(" ")).not.toContain("180 menit");
   });
+
+
+  it("manual flatSpeedKmh is used as-is for every level and does not change stop scaling", () => {
+    for (const level of PRESET_LEVELS) {
+      const r = beginnerPreset({ level, restStyle: "tidur-malam", flatSpeedKmh: 22 });
+      expect(r.settings.flatSpeedKmh).toBe(22);
+      expect(r.meta.confidence).toBe("perkiraan kasar");
+      expect(r.meta.notes.join(" ")).toContain(
+        "Speed datar 22 km/j: input pengguna (speed awal waktu masih segar; fatigue menurunkannya).",
+      );
+      expect(r.settings.stopMinPer100Km).toBe(
+        beginnerPreset({ level, restStyle: "tidur-malam" }).settings.stopMinPer100Km,
+      );
+    }
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 9 })).toThrow(ZodError);
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 51 })).toThrow(ZodError);
+  });
+
+  it("climbSpeedKmh converts to climbPowerPct; physics at that pct matches the input within 0.3 km/h", () => {
+    const inputKmh = 10;
+    const r = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: inputKmh });
+    expect(r.settings.climbPowerPct).toBe(166);
+    expect(r.meta.confidence).toBe("perkiraan kasar");
+    expect(r.meta.notes.join(" ")).toContain(
+      `Speed tanjakan ${inputKmh} km/j di ${CLIMB_REF_GRADE_PCT}%: input pengguna, dikonversi ke tenaga tanjakan 166%.`,
+    );
+    const vKmh =
+      solveSpeedMs({
+        powerW: basePowerFromSettings(r.settings) * (r.settings.climbPowerPct / 100),
+        gradePct: CLIMB_REF_GRADE_PCT,
+        massKg: totalMassKg(r.settings),
+        cdA: r.settings.cdA,
+        crr: r.settings.crr,
+        rho: RHO_SEA_LEVEL,
+        drivetrainEff: 0.975,
+      }) * 3.6;
+    expect(Math.abs(vKmh - inputKmh)).toBeLessThanOrEqual(0.3);
+    expect(Math.abs(climbSpeedFromSettings(r.settings) - inputKmh)).toBeLessThanOrEqual(0.3);
+  });
+
+  it("climbSpeedFromSettings is the inverse of climbSpeedKmh and prefills to 1 decimal", () => {
+    const inputKmh = 10;
+    const r = beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: inputKmh });
+    expect(climbSpeedFromSettings(r.settings)).toBe(10);
+    expect(climbSpeedFromSettings(DEFAULT_PLANNER_SETTINGS)).toBe(9.6);
+    expect(climbSpeedFromSettings(DEFAULT_PLANNER_SETTINGS, CLIMB_REF_GRADE_PCT)).toBe(9.6);
+  });
+
+  it("climbSpeedKmh outside the 50–200% power range throws and is not clamped", () => {
+    const tooSlow = () => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: 3 });
+    const tooFast = () => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: 12 });
+    expect(tooSlow).toThrow(ZodError);
+    expect(tooFast).toThrow(ZodError);
+    try {
+      tooSlow();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ZodError);
+      expect((e as ZodError).issues[0]?.message).toBe(
+        "Speed tanjakan 3 km/j nggak cocok dengan speed datar 24 km/j (butuh tenaga 49% dari datar; batas 50–200%).",
+      );
+    }
+    try {
+      tooFast();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ZodError);
+      expect((e as ZodError).issues[0]?.message).toBe(
+        "Speed tanjakan 12 km/j nggak cocok dengan speed datar 24 km/j (butuh tenaga 202% dari datar; batas 50–200%).",
+      );
+    }
+    // Still the calibrated default when the throw prevented a write — and 4 km/h (65%) is accepted.
+    expect(beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: 4 }).settings.climbPowerPct).toBe(65);
+  });
+
+  it("climbSpeedKmh at or above the flat speed used throws", () => {
+    expect(() => beginnerPreset({ level: "sedang", restStyle: "tidur-malam", climbSpeedKmh: 24 })).toThrow(ZodError);
+    expect(() =>
+      beginnerPreset({ level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 22, climbSpeedKmh: 22 }),
+    ).toThrow(ZodError);
+    expect(() =>
+      beginnerPreset({ level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 22, climbSpeedKmh: 23 }),
+    ).toThrow(ZodError);
+    try {
+      beginnerPreset({ level: "kencang", restStyle: "tidur-malam", climbSpeedKmh: 26.2 });
+      throw new Error("expected ZodError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ZodError);
+      expect((e as ZodError).issues[0]?.message).toContain("harus lebih kecil dari speed datar 26.2 km/j");
+    }
+  });
+
+  it("stopRateFromTotalHours and totalHoursFromStopRate round-trip", () => {
+    expect(stopRateFromTotalHours(7.05, 325)).toBe(130);
+    expect(totalHoursFromStopRate(130, 325)).toBeCloseTo(130 * 325 / 100 / 60, 10);
+    expect(stopRateFromTotalHours(totalHoursFromStopRate(200, 400), 400)).toBe(200);
+    expect(stopRateFromTotalHours(0, 200)).toBe(0);
+  });
+
+  it("stop helpers reject km 0, NaN hours, and a rate above 600", () => {
+    expect(() => stopRateFromTotalHours(2, 0)).toThrow(ZodError);
+    expect(() => totalHoursFromStopRate(130, 0)).toThrow(ZodError);
+    expect(() => stopRateFromTotalHours(Number.NaN, 100)).toThrow(ZodError);
+    expect(() => stopRateFromTotalHours(2, Number.POSITIVE_INFINITY)).toThrow(ZodError);
+    try {
+      stopRateFromTotalHours(6, 50);
+      throw new Error("expected ZodError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ZodError);
+      const message = (e as ZodError).issues[0]?.message ?? "";
+      expect(message).toContain("720");
+      expect(message).toContain("600");
+      expect(message).toBe("6 jam istirahat di rute 50 km sama dengan 720 menit/100 km (batas 0–600).");
+    }
+  });
+
+  it("omitting flatSpeedKmh and climbSpeedKmh is the same as undefined and keeps the calibrated default", () => {
+    const a = beginnerPreset({ level: "sedang", restStyle: "tidur-malam" });
+    const b = beginnerPreset({
+      level: "sedang",
+      restStyle: "tidur-malam",
+      flatSpeedKmh: undefined,
+      climbSpeedKmh: undefined,
+    });
+    expect(b).toEqual(a);
+    expect(a.settings).toEqual(DEFAULT_PLANNER_SETTINGS);
+    expect(a.meta.confidence).toBe("dikalibrasi");
+  });
+
 });

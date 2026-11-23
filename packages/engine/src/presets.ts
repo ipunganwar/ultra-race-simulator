@@ -5,8 +5,16 @@
  * - "santai" / "kencang" scale that rider so the elapsed time on a representative route moves by the
  *   PBP 2023 finish-time percentile ratios (P75/P50 and P25/P50). Rough estimate: see `confidence`.
  */
-import { z } from "zod";
-import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, type PlannerSettings, type PlannerSettingsInput } from "./planner";
+import { z, ZodError } from "zod";
+import { RHO_SEA_LEVEL, powerForSpeedW, solveSpeedMs } from "./physics";
+import {
+  DEFAULT_PLANNER_SETTINGS,
+  PlannerSettingsSchema,
+  basePowerFromSettings,
+  totalMassKg,
+  type PlannerSettings,
+  type PlannerSettingsInput,
+} from "./planner";
 
 export type PresetLevel = "santai" | "sedang" | "kencang";
 export type RestStyle = "tidur-malam" | "gas-terus" | "sering-berhenti";
@@ -29,6 +37,17 @@ export const SleepHoursSchema = z
   });
 export type SleepHours = z.infer<typeof SleepHoursSchema>;
 
+/** Reference grade (%) for a user-typed climb speed. 5% is a typical moderate climb, not a fit result. */
+export const CLIMB_REF_GRADE_PCT = 5;
+/** Inclusive bounds for a user-typed climb speed, km/h (on CLIMB_REF_GRADE_PCT). */
+export const CLIMB_SPEED_KMH_MIN = 3;
+export const CLIMB_SPEED_KMH_MAX = 30;
+export const ClimbSpeedKmhSchema = z.number().min(CLIMB_SPEED_KMH_MIN).max(CLIMB_SPEED_KMH_MAX);
+export type ClimbSpeedKmh = z.infer<typeof ClimbSpeedKmhSchema>;
+
+/** Same drivetrain efficiency as `basePowerFromSettings`. */
+const DRIVETRAIN_EFF = 0.975;
+
 export interface BeginnerInput {
   level: PresetLevel;
   restStyle: RestStyle;
@@ -46,6 +65,20 @@ export interface BeginnerInput {
    * awake rule fires).
    */
   sleepHours?: number;
+  /**
+   * Optional flat-road speed at the START of the event (km/h). When set, replaces the
+   * level-scaled flat speed and is used as-is (the level factor is not applied to speed).
+   * Validated with PlannerSettingsSchema.flatSpeedKmh. Level still scales stops unless
+   * stopMinPer100Km is also set.
+   */
+  flatSpeedKmh?: number;
+  /**
+   * Optional typical speed (km/h) on a CLIMB_REF_GRADE_PCT climb. Converted to climbPowerPct
+   * from the power needed at that speed vs basePowerFromSettings (after flat speed and mass).
+   * Must be in ClimbSpeedKmhSchema and strictly below the flat speed that will be used.
+   * Out-of-range resulting power percentages throw (they are not clamped).
+   */
+  climbSpeedKmh?: number;
 }
 
 export interface PresetMeta {
@@ -90,6 +123,10 @@ const SOURCES = {
   pbp: `PBP 2023 palmarès resmi (ACP), VE homologated, grup 90 jam, N=${PBP2023_90H.n}, diakses 2026-11-23`,
 };
 
+function zodFail(path: string, message: string): never {
+  throw new ZodError([{ code: "custom", path: [path], message }]);
+}
+
 /** Hours → minutes used as sleepDurationMin and the clock-sleep min/max clamp (so simulate.ts applies exactly this length). */
 function fixedSleepMin(hours: number): number {
   return hours * 60;
@@ -105,16 +142,116 @@ function parsedStopMinPer100Km(input: BeginnerInput): number | undefined {
     : PlannerSettingsSchema.shape.stopMinPer100Km.parse(input.stopMinPer100Km);
 }
 
+function parsedFlatSpeedKmh(input: BeginnerInput): number | undefined {
+  return input.flatSpeedKmh === undefined
+    ? undefined
+    : PlannerSettingsSchema.shape.flatSpeedKmh.parse(input.flatSpeedKmh);
+}
+
+function parsedClimbSpeedKmh(input: BeginnerInput): number | undefined {
+  return input.climbSpeedKmh === undefined ? undefined : ClimbSpeedKmhSchema.parse(input.climbSpeedKmh);
+}
+
+function physicsParams(s: PlannerSettings): {
+  massKg: number;
+  cdA: number;
+  crr: number;
+  rho: number;
+  drivetrainEff: number;
+} {
+  return { massKg: totalMassKg(s), cdA: s.cdA, crr: s.crr, rho: RHO_SEA_LEVEL, drivetrainEff: DRIVETRAIN_EFF };
+}
+
+/** Integer climbPowerPct implied by a climb speed on CLIMB_REF_GRADE_PCT, given settings (flat + mass already applied). */
+function climbPowerPctFromClimbSpeed(climbSpeedKmh: number, settings: PlannerSettings): number {
+  const climbW = powerForSpeedW(climbSpeedKmh / 3.6, { ...physicsParams(settings), gradePct: CLIMB_REF_GRADE_PCT });
+  return Math.round((100 * climbW) / basePowerFromSettings(settings));
+}
+
+/**
+ * Steady-state speed (km/h, 1 decimal) the model gives at `gradePct` at event start (no fatigue):
+ * basePowerFromSettings × climbPowerPct/100, total mass, sea-level air, drivetrain 0.975.
+ * Inverse of the beginner-preset climbSpeedKmh → climbPowerPct mapping (up to integer-% and 1-decimal rounding).
+ */
+export function climbSpeedFromSettings(settings: PlannerSettings, gradePct = CLIMB_REF_GRADE_PCT): number {
+  const vMs = solveSpeedMs({
+    ...physicsParams(settings),
+    powerW: basePowerFromSettings(settings) * (settings.climbPowerPct / 100),
+    gradePct,
+  });
+  return Math.round(vMs * 3.6 * 10) / 10;
+}
+
+function applyClimbSpeed(climbSpeedKmh: number, flatSpeedKmh: number, settings: PlannerSettings): number {
+  if (!(climbSpeedKmh < flatSpeedKmh)) {
+    zodFail(
+      "climbSpeedKmh",
+      `Speed tanjakan ${climbSpeedKmh} km/j harus lebih kecil dari speed datar ${flatSpeedKmh} km/j.`,
+    );
+  }
+  const pct = climbPowerPctFromClimbSpeed(climbSpeedKmh, settings);
+  const parsed = PlannerSettingsSchema.shape.climbPowerPct.safeParse(pct);
+  if (!parsed.success) {
+    zodFail(
+      "climbSpeedKmh",
+      `Speed tanjakan ${climbSpeedKmh} km/j nggak cocok dengan speed datar ${flatSpeedKmh} km/j (butuh tenaga ${pct}% dari datar; batas 50–200%).`,
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * Convert a user-typed total short-stop duration (hours, excluding sleep) on a route into
+ * minutes per 100 km, rounded to an integer. The engine does not know the route here.
+ * Rejects non-finite inputs and distanceKm ≤ 0. The resulting rate must pass
+ * PlannerSettingsSchema.stopMinPer100Km (0–600); out-of-range values throw, they are not clamped.
+ */
+export function stopRateFromTotalHours(totalHours: number, distanceKm: number): number {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
+    zodFail("distanceKm", "Jarak harus lebih dari 0 km.");
+  }
+  if (!Number.isFinite(totalHours) || totalHours < 0) {
+    zodFail("totalHours", "Jam istirahat harus angka 0 atau lebih.");
+  }
+  const rate = Math.round((totalHours * 60 * 100) / distanceKm);
+  const parsed = PlannerSettingsSchema.shape.stopMinPer100Km.safeParse(rate);
+  if (!parsed.success) {
+    zodFail(
+      "totalHours",
+      `${totalHours} jam istirahat di rute ${distanceKm} km sama dengan ${rate} menit/100 km (batas 0–600).`,
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * Inverse of `stopRateFromTotalHours`: short-stop hours implied by a minutes-per-100-km rate on a route.
+ * Rejects non-finite inputs and distanceKm ≤ 0. The rate is validated with PlannerSettingsSchema.stopMinPer100Km.
+ */
+export function totalHoursFromStopRate(rate: number, distanceKm: number): number {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
+    zodFail("distanceKm", "Jarak harus lebih dari 0 km.");
+  }
+  if (!Number.isFinite(rate)) {
+    zodFail("rate", "Stop pendek (menit/100 km) tidak valid.");
+  }
+  const parsed = PlannerSettingsSchema.shape.stopMinPer100Km.parse(rate);
+  return (parsed * distanceKm) / 100 / 60;
+}
+
 /** Settings for given inputs and a level factor (exported for the fitting script and tests). */
 export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSettings {
   const sleepHours = parsedSleepHours(input);
   const stopMinPer100Km = parsedStopMinPer100Km(input);
+  const flatSpeedKmh = parsedFlatSpeedKmh(input);
+  const climbSpeedKmh = parsedClimbSpeedKmh(input);
   const d = DEFAULT_PLANNER_SETTINGS;
   const stopBase = input.restStyle === "sering-berhenti" ? FREQUENT_STOP_MIN_PER_100KM : d.stopMinPer100Km;
   const s: PlannerSettingsInput = {
     ...d,
     pacingMode: "speed",
-    flatSpeedKmh: Math.round(d.flatSpeedKmh * k * 10) / 10,
+    // Manual flat speed is the user's own number: do not multiply by the level factor.
+    flatSpeedKmh: flatSpeedKmh ?? Math.round(d.flatSpeedKmh * k * 10) / 10,
     // Manual rate is the user's own number: do not divide by the level factor.
     stopMinPer100Km: stopMinPer100Km ?? Math.round(stopBase / k),
     sleepMode: "clock",
@@ -141,6 +278,10 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
       sleepMaxDurationMin: dur,
     });
   }
+  const withFlatAndMass = PlannerSettingsSchema.parse(s);
+  if (climbSpeedKmh !== undefined) {
+    s.climbPowerPct = applyClimbSpeed(climbSpeedKmh, withFlatAndMass.flatSpeedKmh, withFlatAndMass);
+  }
   return PlannerSettingsSchema.parse(s);
 }
 
@@ -148,6 +289,8 @@ export function buildPresetSettings(input: BeginnerInput, k: number): PlannerSet
 export function beginnerPreset(input: BeginnerInput): PresetResult {
   const sleepHours = parsedSleepHours(input);
   const stopMinPer100Km = parsedStopMinPer100Km(input);
+  const flatSpeedKmh = parsedFlatSpeedKmh(input);
+  const climbSpeedKmh = parsedClimbSpeedKmh(input);
   const k = LEVEL_FACTOR[input.level];
   const settings = buildPresetSettings(input, k);
   const ratio = input.level === "santai" ? PBP2023_90H.p75OverP50 : input.level === "kencang" ? PBP2023_90H.p25OverP50 : 1;
@@ -173,12 +316,22 @@ export function beginnerPreset(input: BeginnerInput): PresetResult {
         : `Tidur ${sleepHours} jam tiap malam: pilihan pengguna, belum dikalibrasi.`,
     );
   }
-  // Only sedang + tidur-malam with the calibrated wake-at-05:00 default (and no manual stop rate)
+  if (flatSpeedKmh !== undefined)
+    notes.push(
+      `Speed datar ${flatSpeedKmh} km/j: input pengguna (speed awal waktu masih segar; fatigue menurunkannya).`,
+    );
+  if (climbSpeedKmh !== undefined)
+    notes.push(
+      `Speed tanjakan ${climbSpeedKmh} km/j di ${CLIMB_REF_GRADE_PCT}%: input pengguna, dikonversi ke tenaga tanjakan ${settings.climbPowerPct}%.`,
+    );
+  // Only sedang + tidur-malam with the calibrated wake-at-05:00 default (and no manual overrides)
   // is backed by the owner's rides.
   const calibrated =
     input.level === "sedang" &&
     input.restStyle === "tidur-malam" &&
     sleepHours === undefined &&
-    stopMinPer100Km === undefined;
+    stopMinPer100Km === undefined &&
+    flatSpeedKmh === undefined &&
+    climbSpeedKmh === undefined;
   return { settings, meta: { confidence: calibrated ? "dikalibrasi" : "perkiraan kasar", elapsedRatioTarget: ratio, sources, notes } };
 }
