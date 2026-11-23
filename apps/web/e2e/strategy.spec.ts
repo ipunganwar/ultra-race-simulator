@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
 
 const ROUTE = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
 
 test("checkpoints from waypoints + manual, cutoff warning, night segments", async ({ page }) => {
+  await startInFullMode(page);
   const consoleErrors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(m.text());

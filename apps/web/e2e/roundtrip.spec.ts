@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
 
 const RIDE = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/ride-synthetic.gpx", import.meta.url));
 
@@ -21,6 +22,7 @@ async function settled(loc: Locator): Promise<string> {
 }
 
 test("GPX → Web Worker → result, settings validation, arrivals, persistence", async ({ page }) => {
+  await startInFullMode(page);
   const consoleErrors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(m.text());

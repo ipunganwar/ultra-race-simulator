@@ -1,9 +1,11 @@
 import { expect, test, type Dialog } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
 
 const GPX = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
 
 test("confirm before overwriting waypoints and settings import; reject oversized JSON", async ({ page }) => {
+  await startInFullMode(page);
   const rows = page.getByTestId("cp-row");
 
   await page.goto("/");

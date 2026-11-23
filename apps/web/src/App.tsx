@@ -18,6 +18,7 @@ import { RouteList } from "./RouteList";
 import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import { fmtClock, fmtDuration, zoneOf } from "./time";
 import { SettingsForm } from "./SettingsForm";
+import { BeginnerPanel, applyPreset, matchesPreset } from "./BeginnerPanel";
 import { getSim } from "./simClient";
 import type { RunOutput } from "./sim.worker";
 import {
@@ -30,14 +31,17 @@ import {
   lastRouteId,
   listRoutes,
   loadGlobalSettings,
+  loadUiPrefs,
   migrateLegacyGpx,
   openRoute,
   saveGlobalSettings,
+  saveUiPrefs,
   savePlan,
   takePendingPlan,
   updateRouteMeta,
   type OpenRoute,
   type RouteMeta,
+  type UiPrefs,
 } from "./storage";
 
 // MapLibre + uPlot are large; load them only once there is a result to show.
@@ -76,6 +80,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [out, setOut] = useState<RunOutput | null>(null);
+  const [ui, setUi] = useState<UiPrefs>(loadUiPrefs);
   const runId = useRef(0);
 
   const plan = route?.plan ?? orphanPlan;
@@ -112,6 +117,7 @@ export function App() {
   }, [refreshRoutes]);
 
   useEffect(() => saveGlobalSettings(global), [global]);
+  useEffect(() => saveUiPrefs(ui), [ui]);
   useEffect(() => {
     if (route) savePlan(route.meta.id, route.plan).catch(() => undefined);
   }, [route]);
@@ -222,6 +228,8 @@ export function App() {
   const tz = settings.timeZone;
   const startMissing = settings.startLocal === "";
   const warnings = out ? splitWarnings(out.warnings, startMissing) : { promoted: [], rest: [] };
+  // "dikalibrasi" / "perkiraan kasar" comes from the engine; shown only while the settings are still the preset's.
+  const confidence = ui.applied && matchesPreset(settings, ui.applied) ? applyPreset(settings, ui.applied).preset.meta.confidence : null;
 
   const fileInput = (
     <input
@@ -234,28 +242,51 @@ export function App() {
     />
   );
 
+  const modeToggle = (
+    <fieldset className="mode-toggle" data-testid="mode-toggle">
+      <legend>Mode pengaturan</legend>
+      {(["pemula", "lengkap"] as const).map((m) => (
+        <label key={m}>
+          <input type="radio" name="ui-mode" value={m} checked={ui.mode === m} onChange={() => setUi({ ...ui, mode: m })} />
+          {m === "pemula" ? "Pemula" : "Lengkap"}
+        </label>
+      ))}
+    </fieldset>
+  );
+
   const settingsBlock = (
     <>
-      <SettingsForm
-        value={settings}
-        onValidChange={onValidChange}
-        routeName={route?.meta.name ?? null}
-        onImportCsv={(text) => getSim().importCsv(route ? { id: route.meta.id, bytes: route.bytes } : null, text)}
-        waypointCheckpoints={out?.waypointCheckpoints ?? []}
-        skippedWaypoints={out?.skippedWaypoints ?? []}
-        advancedExtra={
-          <div className="row">
-            <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
-              Export settings (JSON)
-            </button>
-            <label className="button">
-              Import settings
-              <input data-testid="settings-import" type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
-            </label>
-            <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
-          </div>
-        }
-      />
+      {modeToggle}
+      {ui.mode === "pemula" ? (
+        <BeginnerPanel
+          value={settings}
+          onValidChange={onValidChange}
+          routeName={route?.meta.name ?? null}
+          applied={ui.applied}
+          onApplied={(applied) => setUi({ ...ui, applied })}
+        />
+      ) : (
+        <SettingsForm
+          value={settings}
+          onValidChange={onValidChange}
+          routeName={route?.meta.name ?? null}
+          onImportCsv={(text) => getSim().importCsv(route ? { id: route.meta.id, bytes: route.bytes } : null, text)}
+          waypointCheckpoints={out?.waypointCheckpoints ?? []}
+          skippedWaypoints={out?.skippedWaypoints ?? []}
+          advancedExtra={
+            <div className="row">
+              <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
+                Export settings (JSON)
+              </button>
+              <label className="button">
+                Import settings
+                <input data-testid="settings-import" type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
+              </label>
+              <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
+            </div>
+          }
+        />
+      )}
     </>
   );
 
@@ -329,7 +360,7 @@ export function App() {
 
       {route ? (
         <div className={out ? "workspace has-result" : "workspace"}>
-          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted, SCENARIO_SPREAD.scenarioPowerPct, SCENARIO_SPREAD.scenarioStopPct)}</div>}
+          {out && <div className="hasil-hero">{resultHero(out, route.meta.name, tz, warnings.promoted, SCENARIO_SPREAD.scenarioPowerPct, SCENARIO_SPREAD.scenarioStopPct, confidence)}</div>}
           <div className="settings-col">{settingsBlock}</div>
           {out && (
             <div className="hasil-rest">
@@ -368,6 +399,7 @@ function resultHero(
   promoted: string[],
   scenarioPowerPct: number,
   scenarioStopPct: number,
+  confidence: string | null,
 ) {
   const base = out.scenarios.base;
   const opt = out.scenarios.optimistic;
@@ -383,6 +415,14 @@ function resultHero(
       <p className="hero-range">
         Rentang {fmtDuration(opt.totalTimeS)} (optimistis) – {fmtDuration(cons.totalTimeS)} (konservatif)
       </p>
+      {confidence && (
+        <p>
+          Dari preset Pemula:{" "}
+          <span className={confidence === "dikalibrasi" ? "badge ok" : "badge rough"} data-testid="result-confidence">
+            {confidence}
+          </span>
+        </p>
+      )}
       <p className="hint">
         {`Optimistis dan konservatif menggeser daya (±${scenarioPowerPct}%) dan waktu berhenti/tidur (±${scenarioStopPct}%) dari skenario dasar. Ini bukan selang kepercayaan.`}
       </p>

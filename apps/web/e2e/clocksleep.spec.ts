@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
 
 const GPX = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
 
 test("clock sleep mode (default): interval fallback without a start, local window, wake/fixed duration, persists", async ({ page }) => {
+  await startInFullMode(page);
   const consoleErrors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(m.text());

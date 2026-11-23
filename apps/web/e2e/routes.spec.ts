@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { startInFullMode } from "./helpers";
 
 const fx = (name: string) => fileURLToPath(new URL(`../../../packages/engine/src/__tests__/fixtures/${name}`, import.meta.url));
 const GPX = fx("route-checkpoints.gpx");
@@ -8,6 +9,7 @@ const FIT = fx("ride-small.fit");
 const SAMPLE_CSV = fileURLToPath(new URL("../../../docs/checkpoints-sample.csv", import.meta.url));
 
 test("per-route plans, FIT upload, CSV import, event time zone", async ({ page }) => {
+  await startInFullMode(page);
   const consoleErrors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(m.text());
@@ -94,6 +96,7 @@ test("per-route plans, FIT upload, CSV import, event time zone", async ({ page }
 });
 
 test("migrates v1 data (settings blob with checkpoints + last GPX in IndexedDB)", async ({ page }) => {
+  await startInFullMode(page);
   await page.goto("/");
   const xml = readFileSync(GPX, "utf8");
   await page.evaluate(async (gpxXml) => {

@@ -11,6 +11,8 @@ import {
   GlobalSettingsSchema,
   upgradeOldMassDefaults,
   PlannerSettingsSchema,
+  PRESET_LEVELS,
+  REST_STYLES,
   RoutePlanSchema,
   detectRouteFormat,
   migrateLegacySettings,
@@ -69,6 +71,29 @@ export function loadGlobalSettings(): GlobalSettings {
   return global;
 }
 export const saveGlobalSettings = (g: GlobalSettings): void => writeJson(SETTINGS_V2, g);
+
+// ---- UI mode (Pemula / Lengkap) and the last applied beginner preset ----------------------------
+const UI_PREFS = "urs:ui:v1";
+const UiPrefsSchema = z.object({
+  mode: z.enum(["pemula", "lengkap"]),
+  applied: z
+    .object({
+      level: z.enum(PRESET_LEVELS),
+      restStyle: z.enum(REST_STYLES),
+      massKg: z.number().optional(),
+    })
+    .nullable(),
+});
+export type UiPrefs = z.output<typeof UiPrefsSchema>;
+
+/** First run starts in Pemula; someone who already has saved settings keeps the full form. */
+export function loadUiPrefs(): UiPrefs {
+  const r = UiPrefsSchema.safeParse(readJson(UI_PREFS));
+  if (r.success) return r.data;
+  const hasSettings = readJson(SETTINGS_V2) !== undefined || readJson(SETTINGS_V1) !== undefined;
+  return { mode: hasSettings ? "lengkap" : "pemula", applied: null };
+}
+export const saveUiPrefs = (p: UiPrefs): void => writeJson(UI_PREFS, p);
 
 /** A v1 plan waiting for a route (v1 had checkpoints but no saved GPX). Consumed once. */
 export function takePendingPlan(): RoutePlan | null {
