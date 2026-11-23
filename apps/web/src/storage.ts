@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   DEFAULT_PLANNER_SETTINGS,
   GlobalSettingsSchema,
+  upgradeOldMassDefaults,
   PlannerSettingsSchema,
   RoutePlanSchema,
   detectRouteFormat,
@@ -57,14 +58,15 @@ export function loadGlobalSettings(): GlobalSettings {
   const v2 = readJson(SETTINGS_V2);
   if (v2 !== undefined) {
     const r = GlobalSettingsSchema.safeParse(v2);
-    return r.success ? r.data : DEFAULT_GLOBAL;
+    return r.success ? upgradeOldMassDefaults(r.data) : DEFAULT_GLOBAL;
   }
   const v1 = readJson(SETTINGS_V1);
   if (v1 === undefined) return DEFAULT_GLOBAL;
   const m = migrateLegacySettings(v1);
-  writeJson(SETTINGS_V2, m.global);
+  const global = upgradeOldMassDefaults(m.global);
+  writeJson(SETTINGS_V2, global);
   if (m.plan) writeJson(PENDING_PLAN, m.plan);
-  return m.global;
+  return global;
 }
 export const saveGlobalSettings = (g: GlobalSettings): void => writeJson(SETTINGS_V2, g);
 
