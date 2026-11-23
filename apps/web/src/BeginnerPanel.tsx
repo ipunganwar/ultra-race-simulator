@@ -103,11 +103,13 @@ function presetFlat(level: PresetLevel, restStyle: RestStyle): string {
 /** Question 3 starts on "Atur sendiri" when a speed was stored (also prefs saved before speed moved to question 3). */
 const storedSpeedManual = (applied: BeginnerInput | null): boolean => applied?.flatSpeedKmh !== undefined || applied?.climbSpeedKmh !== undefined;
 
-/** Initial sleep choice (question 4) from a stored preset: a chip when only a chip value is stored, else Atur sendiri. */
+/**
+ * Initial sleep choice (question 4) from a stored preset: a chip when only a chip value is stored, else Atur sendiri.
+ * A stored stop rate does not open it: Istirahat total is its own, always-visible field.
+ */
 function storedChoice(applied: BeginnerInput | null): SleepChoice {
   const r = applied?.restStyle ?? "tidur-malam";
   if (!applied) return defaultChoice(r);
-  if (applied.stopMinPer100Km !== undefined) return "manual";
   if (applied.sleepHours === undefined) return defaultChoice(r);
   return SLEEP_HOUR_OPTIONS.find((o) => o === applied.sleepHours) ?? "manual";
 }
@@ -232,6 +234,9 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
     applied?.flatSpeedKmh !== undefined ? String(applied.flatSpeedKmh) : applied && storedSpeedManual(applied) ? presetFlat(applied.level, applied.restStyle) : "",
   );
   // Climb: shows the engine estimate until the rider edits it; only an edited value is sent as climbSpeedKmh.
+  // Typed flat speed is remembered across level switches; only a never-edited field is prefilled from the last level.
+  // A stored flat speed counts as the rider's own (it was sent and applied). Nothing new is persisted for this.
+  const [flatDirty, setFlatDirty] = useState<boolean>(applied?.flatSpeedKmh !== undefined);
   const [climbRaw, setClimbRaw] = useState<string>(applied?.climbSpeedKmh === undefined ? "" : String(applied.climbSpeedKmh));
   const [climbDirty, setClimbDirty] = useState<boolean>(applied?.climbSpeedKmh !== undefined);
   // Istirahat total: null = not edited (shows the current rate as hours for this route); prefs keep the rate.
@@ -261,8 +266,9 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const restDisabledReason =
     routeKm === null ? "Buka rute dulu: jam istirahat dihitung dari jarak rute." : restKm === null ? "Jarak rute 0 km, istirahat total nggak bisa dihitung." : null;
   let restErr: string | null = null;
-  let restRate: number | undefined = manual ? restoredRate : undefined;
-  if (manual && restRaw !== null) {
+  // Istirahat total is always visible (not tied to the sleep chip): the stored rate is restored, an edit replaces it.
+  let restRate: number | undefined = restoredRate;
+  if (restRaw !== null) {
     const hours = parseField(restRaw);
     if (hours === undefined) restRate = undefined;
     else if (restKm !== null) {
@@ -356,15 +362,16 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   function onChoice(c: SleepChoice): void {
     if (c === "manual" && choice !== "manual") {
       if (sleepRaw.trim() === "") setSleepRaw(prefillSleep(choice, sentLevel, restStyle));
-      setTouched((t) => ({ ...t, sleep: false, rest: false }));
+      setTouched((t) => ({ ...t, sleep: false }));
     }
     setChoice(c);
   }
 
   /**
-   * Question 3. Picking "Atur sendiri" prefills the flat speed from the last picked level and sends it (the input
-   * switches to level "sedang", so an unsent prefill would silently drop to Sedang speed). The climb field shows the
-   * engine estimate for that input (same flat speed and mass → same number the level had) and is only sent once edited.
+   * Question 3. Picking "Atur sendiri" keeps typed speeds; a never-edited flat field is prefilled from the last picked
+   * level. Whatever the flat field holds is sent (the input switches to level "sedang", so an unsent prefill would
+   * silently drop to Sedang speed). The climb field keeps its own state: an edited value comes back and is sent;
+   * otherwise it shows the engine estimate for the sent input (same flat speed and mass → the level's number).
    */
   function onSpeed(c: PresetLevel | "manual"): void {
     if (c !== "manual") {
@@ -373,9 +380,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
       return;
     }
     if (speedManual) return;
-    setFlatRaw(presetFlat(level, restStyle));
-    setClimbRaw("");
-    setClimbDirty(false);
+    if (!flatDirty) setFlatRaw(presetFlat(level, restStyle));
     setTouched((t) => ({ ...t, flat: false, climb: false }));
     setSpeedManual(true);
   }
@@ -456,12 +461,13 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
               </span>
             </label>
           ))}
-        </div>
-        {/* Same radio group as the levels (arrow keys move through all four); same chip style as question 4. */}
-        <div className="chip-radios level-manual">
-          <label className="chip-radio">
+          {/* Fourth option of the same radio group (arrow keys move through all four), same row style as the levels. */}
+          <label className="choice">
             <input type="radio" name={`${ids}-level`} value="manual" checked={speedManual} onChange={() => onSpeed("manual")} />
-            Atur sendiri (opsional)
+            <span className="choice-text">
+              Atur sendiri
+              <small className="hint choice-hint">isi speed datar dan tanjakan sendiri</small>
+            </span>
           </label>
         </div>
         {speedManual && (
@@ -483,6 +489,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
                 value={flatRaw}
                 onChange={(e) => {
                   setFlatRaw(e.target.value);
+                  setFlatDirty(true);
                   touch("flat");
                 }}
                 onBlur={() => touch("flat")}
@@ -623,42 +630,41 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           )}
         </fieldset>
 
-        {manual && (
-          <div className="sub-item manual-field" data-testid="beginner-rest-total">
-            <label htmlFor={`${ids}-rest`}>Istirahat total (jam)</label>
-            <input
-              id={`${ids}-rest`}
-              name="beginnerRestTotalHours"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={restMax}
-              step="any"
-              value={restShown}
-              disabled={restDisabledReason !== null}
-              onChange={(e) => {
-                setRestRaw(e.target.value);
-                touch("rest");
-              }}
-              onBlur={() => touch("rest")}
-              aria-invalid={Boolean(shown.rest)}
-              aria-describedby={describedBy(`${ids}-rest-hint`, restDisabledReason === null && `${ids}-rest-route`, shown.rest && `${ids}-rest-err`)}
-            />
-            <small id={`${ids}-rest-hint`} className="hint" data-testid="beginner-rest-hint">
-              {restDisabledReason ?? "Total semua stop pendek di rute ini, di luar tidur. Kosong = ikut preset."}
+        {/* Always visible, optional, separate from the sleep chips. */}
+        <div className="sub-item manual-field" data-testid="beginner-rest-total">
+          <label htmlFor={`${ids}-rest`}>Istirahat total (jam)</label>
+          <input
+            id={`${ids}-rest`}
+            name="beginnerRestTotalHours"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            max={restMax}
+            step="any"
+            value={restShown}
+            disabled={restDisabledReason !== null}
+            onChange={(e) => {
+              setRestRaw(e.target.value);
+              touch("rest");
+            }}
+            onBlur={() => touch("rest")}
+            aria-invalid={Boolean(shown.rest)}
+            aria-describedby={describedBy(`${ids}-rest-hint`, restDisabledReason === null && `${ids}-rest-route`, shown.rest && `${ids}-rest-err`)}
+          />
+          <small id={`${ids}-rest-hint`} className="hint" data-testid="beginner-rest-hint">
+            {restDisabledReason ?? "Opsional. Total semua stop pendek di rute ini, di luar tidur. Kosong = ikut preset."}
+          </small>
+          {restDisabledReason === null && (
+            <small id={`${ids}-rest-route`} className="hint" data-testid="beginner-rest-route">
+              Dihitung ulang dari jarak rute ini.
             </small>
-            {restDisabledReason === null && (
-              <small id={`${ids}-rest-route`} className="hint" data-testid="beginner-rest-route">
-                Dihitung ulang dari jarak rute ini.
-              </small>
-            )}
-            {shown.rest && (
-              <small id={`${ids}-rest-err`} className="err" data-testid="beginner-rest-error">
-                {shown.rest}
-              </small>
-            )}
-          </div>
-        )}
+          )}
+          {shown.rest && (
+            <small id={`${ids}-rest-err`} className="err" data-testid="beginner-rest-error">
+              {shown.rest}
+            </small>
+          )}
+        </div>
       </fieldset>
 
       <div className="q">

@@ -19,7 +19,7 @@ async function openRoute(page: Page): Promise<void> {
 }
 
 const radio = (page: Page, name: string) => page.getByRole("radio", { name, exact: true });
-const speedManualChip = (page: Page) => page.getByTestId("beginner-level").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true });
+const speedManualChip = (page: Page) => page.getByTestId("beginner-level").getByRole("radio", { name: /^Atur sendiri/ });
 const settled = (page: Page) => expect(page.getByTestId("preview-computing")).toHaveCount(0);
 
 async function storedApplied(page: Page): Promise<Record<string, unknown> | null> {
@@ -301,10 +301,12 @@ test("question 3 Atur sendiri: reveals speed fields in q3, prefilled from the la
     return v;
   };
 
-  // Question 4 "Atur sendiri": only sleep + Istirahat total, no speed fields anywhere.
+  // Istirahat total is visible without any chip; question 4 "Atur sendiri" adds only the sleep hours field.
+  await expect(panel.getByLabel("Istirahat total (jam)")).toBeVisible();
+  await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveCount(0);
   await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toBeVisible();
-  await expect(panel.getByLabel("Istirahat total (jam)")).toBeVisible();
+  await expect(page.getByTestId("beginner-manual")).not.toContainText("Istirahat total");
   await expect(flat).toHaveCount(0);
   await expect(climb).toHaveCount(0);
   await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
@@ -347,12 +349,12 @@ test("question 3 Atur sendiri: reveals speed fields in q3, prefilled from the la
   const sedangStop = await lengkap("stopMinPer100Km");
   expect(Number(sedangStop)).toBeGreaterThan(Number(kencangStop)); // Sedang stop scale (Kencang divides stops by its factor)
 
-  // Prefill follows the last picked level: Santai → its own (slower) flat speed.
+  // An applied flat speed counts as the rider's own (nothing extra is stored to tell a sent prefill from a typed
+  // value): after the panel remounts, Santai → Atur sendiri keeps it instead of re-prefilling.
   await panel.getByRole("radio", { name: /^Santai/ }).check();
   await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
   await speedManualChip(page).check();
-  await expect(flat).not.toHaveValue(kencangFlat);
-  expect(Number(await flat.inputValue())).toBeLessThan(Number(kencangFlat));
+  await expect(flat).toHaveValue(kencangFlat);
   expect(errors).toEqual([]);
 });
 
@@ -390,4 +392,130 @@ test("old saved prefs with flat speed + stop rate: q3 and q4 both on Atur sendir
   // Picking a level again leaves Atur sendiri and hides the speed fields.
   await panel.getByRole("radio", { name: /^Santai/ }).check();
   await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
+});
+
+test("question 3 Atur sendiri is a normal radio row with a description, reachable with arrow keys", async ({ page }) => {
+  await openRoute(page);
+  const q3 = page.getByTestId("beginner-level");
+  await expect(q3.locator("label.choice")).toHaveCount(4); // Santai, Sedang, Kencang, Atur sendiri
+  await expect(q3.locator(".chip-radio")).toHaveCount(0); // pills only for the sleep-hour chips
+  const row = q3.locator("label.choice").nth(3);
+  await expect(row).toContainText("Atur sendiri");
+  await expect(row.locator(".choice-hint")).toHaveText("isi speed datar dan tanjakan sendiri");
+  await expect(row).not.toContainText("opsional");
+  await expect(speedManualChip(page)).toHaveAccessibleName(/^Atur sendiri isi speed datar dan tanjakan sendiri$/);
+  // Same radio group: arrow keys cycle through all four.
+  await q3.getByRole("radio", { name: /^Kencang/ }).check();
+  await q3.getByRole("radio", { name: /^Kencang/ }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(speedManualChip(page)).toBeChecked();
+  await expect(page.getByTestId("beginner-speed")).toBeVisible();
+  await page.keyboard.press("ArrowUp");
+  await expect(q3.getByRole("radio", { name: /^Kencang/ })).toBeChecked();
+  await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
+});
+
+test("typed speeds are remembered across level switches; a never-edited field still prefills from the last level", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openRoute(page);
+  const panel = page.getByTestId("beginner-panel");
+  const flat = panel.getByLabel("Speed datar saat masih segar (km/j)");
+  const climb = panel.getByLabel("Speed di tanjakan (km/j)");
+
+  // Never edited: prefill follows the last picked level (Kencang, then Santai).
+  await panel.getByRole("radio", { name: /^Kencang/ }).check();
+  await speedManualChip(page).check();
+  const kencangFlat = await flat.inputValue();
+  await panel.getByRole("radio", { name: /^Santai/ }).check();
+  await speedManualChip(page).check();
+  const santaiFlat = await flat.inputValue();
+  expect(Number(santaiFlat)).toBeLessThan(Number(kencangFlat));
+  await expect(climb).toHaveAttribute("data-dirty", "false");
+
+  // Typed values come back after picking a level and returning.
+  await flat.fill("28");
+  await climb.fill("9");
+  await panel.getByRole("radio", { name: /^Kencang/ }).check();
+  await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
+  await speedManualChip(page).check();
+  await expect(flat).toHaveValue("28");
+  await expect(climb).toHaveValue("9");
+  await expect(climb).toHaveAttribute("data-dirty", "true");
+
+  // Per field: only flat typed → climb (never edited) shows the estimate for the sent flat speed again.
+  await page.reload(); // fresh session, nothing applied yet
+  await panel.getByRole("radio", { name: /^Kencang/ }).check();
+  await speedManualChip(page).check();
+  await flat.fill("27");
+  await panel.getByRole("radio", { name: /^Sedang/ }).check();
+  await speedManualChip(page).check();
+  await expect(flat).toHaveValue("27");
+  await expect(climb).toHaveAttribute("data-dirty", "false");
+  await expect(climb).toHaveValue(/^\d+(\.\d)?$/);
+
+  // Whatever flat shows is what gets sent.
+  await page.getByTestId("beginner-apply").click();
+  const stored = await storedApplied(page);
+  expect(stored?.flatSpeedKmh).toBe(27);
+  expect(stored?.level).toBe("sedang");
+  expect(stored?.climbSpeedKmh).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test("Istirahat total: visible without the sleep chip, restored from prefs without forcing Atur sendiri; makes confidence perkiraan kasar", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("urs:ui:v1", JSON.stringify({ mode: "pemula", applied: { level: "sedang", restStyle: "tidur-malam", stopMinPer100Km: 200 } }));
+  });
+  await openRoute(page);
+  const panel = page.getByTestId("beginner-panel");
+  const total = panel.getByLabel("Istirahat total (jam)");
+  await expect(page.getByTestId("beginner-sleep").getByRole("radio", { name: "Sampai pagi", exact: true })).toBeChecked();
+  await expect(page.getByTestId("beginner-manual")).toHaveCount(0);
+  await expect(total).toHaveValue("2"); // 200 min/100 km on 60 km
+  await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
+  // Cleared = preset: back to the calibrated Sedang + Tidur malam.
+  await total.fill("");
+  await expect(page.getByTestId("beginner-confidence")).toHaveText("dikalibrasi");
+  await total.fill("1");
+  await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
+  await expect(total).toHaveAttribute("aria-describedby", new RegExp((await page.getByTestId("beginner-rest-route").getAttribute("id")) ?? "missing"));
+  // Focus-first-invalid follows page order: tidur (q4 chip) before Istirahat total before berat badan.
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await panel.getByLabel("Tidur per malam (jam)").fill("11");
+  await total.fill("100");
+  await panel.getByLabel(/Berat badan/).fill("10");
+  await page.getByTestId("beginner-apply").click({ force: true });
+  await expect(page.getByTestId("beginner-apply-reason")).toHaveText("Perbaiki tidur per malam dulu.");
+  await expect(panel.getByLabel("Tidur per malam (jam)")).toBeFocused();
+  await panel.getByLabel("Tidur per malam (jam)").fill("2");
+  await page.getByTestId("beginner-apply").click({ force: true });
+  await expect(page.getByTestId("beginner-apply-reason")).toHaveText("Perbaiki istirahat total dulu.");
+  await expect(total).toBeFocused();
+});
+
+test("old prefs without any FE-3d field load intact; nothing new is persisted", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("seeded")) {
+      localStorage.setItem("urs:ui:v1", JSON.stringify({ mode: "pemula", applied: { level: "kencang", restStyle: "gas-terus", sleepHours: 3, massKg: 70 } }));
+      sessionStorage.setItem("seeded", "1");
+    }
+  });
+  await openRoute(page);
+  const panel = page.getByTestId("beginner-panel");
+  await expect(panel.getByRole("radio", { name: /^Kencang/ })).toBeChecked();
+  await expect(panel.getByRole("radio", { name: /^Gas terus/ })).toBeChecked();
+  await expect(page.getByTestId("beginner-sleep").getByRole("radio", { name: "3 jam", exact: true })).toBeChecked();
+  await expect(panel.getByLabel(/Berat badan/)).toHaveValue("70");
+  await expect(page.getByTestId("beginner-speed")).toHaveCount(0);
+  await expect(page.getByTestId("beginner-manual")).toHaveCount(0);
+  // Apply: the stored object only has BeginnerInput keys (no speed-manual flag or other new field).
+  await speedManualChip(page).check();
+  await page.getByTestId("beginner-apply").click();
+  await expect(page.getByTestId("beginner-status")).toContainText("speed atur sendiri");
+  const keys = Object.keys((await storedApplied(page)) ?? {});
+  for (const k of keys) expect(["level", "restStyle", "massKg", "sleepHours", "stopMinPer100Km", "flatSpeedKmh", "climbSpeedKmh"]).toContain(k);
+  expect((await storedApplied(page))?.level).toBe("sedang");
+  await page.reload();
+  await expect(speedManualChip(page)).toBeChecked();
+  await expect(page.getByTestId("beginner-sleep").getByRole("radio", { name: "3 jam", exact: true })).toBeChecked();
 });
