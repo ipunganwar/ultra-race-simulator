@@ -40,6 +40,12 @@ export interface DistanceMark {
 export interface ScenarioResult {
   movingTimeS: number;
   stopTimeS: number;
+  /**
+   * Short-stops at checkpoints inside the route (same `inside` rule as the allowance), already
+   * scaled by the scenario stop factor. `stopTimeS - checkpointStopS` is the spread remainder
+   * (≥ 0; 0 when Σ checkpoint stops exceed the allowance).
+   */
+  checkpointStopS: number;
   sleepTimeS: number;
   totalTimeS: number;
   sleepCount: number;
@@ -281,6 +287,7 @@ function runScenario(
     result: {
       movingTimeS: movingS,
       stopTimeS,
+      checkpointStopS: cpStopsS,
       sleepTimeS,
       totalTimeS: elapsedS,
       sleepCount,

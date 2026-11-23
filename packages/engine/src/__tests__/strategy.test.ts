@@ -36,9 +36,48 @@ describe("short stops: checkpoint stops count toward the allowance", () => {
     });
     const b = r.scenarios.base;
     expect(b.stopTimeS).toBeCloseTo(20 * MIN, 2);
+    expect(b.checkpointStopS).toBe(0);
+    expect(b.stopTimeS - b.checkpointStopS).toBeCloseTo(20 * MIN, 2);
     expect(b.totalTimeS).toBeCloseTo(b.movingTimeS + b.stopTimeS + b.sleepTimeS, 6);
     expect(r.checkpoints[0]?.arrivalS.base).toBe(0);
     expect(r.checkpoints[1]?.arrivalS.base).toBeCloseTo(b.totalTimeS, 1);
+  });
+
+  it("checkpointStopS is the inside-route Σ, and stopTimeS − checkpointStopS is the spread remainder (≥ 0)", () => {
+    const cases: { stopMinPer100Km: number; cps: { distM: number; stopMin: number }[] }[] = [
+      { stopMinPer100Km: 20, cps: [] },
+      { stopMinPer100Km: 20, cps: [{ distM: 25_000, stopMin: 15 }] }, // Σ < allowance → spread > 0
+      { stopMinPer100Km: 20, cps: [{ distM: 25_000, stopMin: 30 }] }, // Σ > allowance → spread 0
+      { stopMinPer100Km: 20, cps: [{ distM: 25_000, stopMin: 20 }, { distM: 50_000, stopMin: 20 }] },
+      {
+        stopMinPer100Km: 20,
+        cps: [
+          { distM: 0, stopMin: 30 },
+          { distM: 50_000, stopMin: 10 },
+          { distM: 100_000, stopMin: 30 },
+        ],
+      },
+    ];
+    const factors = { optimistic: 0.75, base: 1, conservative: 1.25 } as const;
+    for (const { stopMinPer100Km, cps } of cases) {
+      const r = simulate(route, rider, {
+        ...noSleep,
+        stopMinPer100Km,
+        checkpoints: cps.map((c, i) => ({ id: `c${i}`, name: `CP${i}`, distM: c.distM, stopMin: c.stopMin })),
+      });
+      for (const name of ["optimistic", "base", "conservative"] as const) {
+        const s = r.scenarios[name];
+        const stopFactor = factors[name];
+        const inside = (d: number): boolean => d > 1 && d < route.distanceM - 1;
+        const expectedCp = cps.filter((c) => inside(c.distM)).reduce((a, c) => a + c.stopMin * 60 * stopFactor, 0);
+        const allowance = (route.distanceM / 100_000) * stopMinPer100Km * 60 * stopFactor;
+        const spread = Math.max(0, allowance - expectedCp);
+        expect(s.checkpointStopS).toBeCloseTo(expectedCp, 6);
+        expect(s.stopTimeS - s.checkpointStopS).toBeGreaterThanOrEqual(-1e-9);
+        expect(s.stopTimeS - s.checkpointStopS).toBeCloseTo(spread, 2);
+        expect(s.stopTimeS).toBeCloseTo(Math.max(allowance, expectedCp), 2);
+      }
+    }
   });
 });
 
