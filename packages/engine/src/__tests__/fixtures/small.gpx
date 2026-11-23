@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="ultra-race-simulator-fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>Fixture Kecil</name></metadata>
+  <wpt lat="-6.2000" lon="106.8000"><name>CP1 Start</name></wpt>
+  <trk>
+    <name>Track Fixture</name>
+    <trkseg>
+      <trkpt lat="-6.2000" lon="106.8000"><ele>10</ele></trkpt>
+      <trkpt lat="-6.2010" lon="106.8000"><ele>12</ele></trkpt>
+      <trkpt lat="-6.2020" lon="106.8000"><ele>15</ele></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="-6.2030" lon="106.8000"></trkpt>
+      <trkpt lat="-6.2040" lon="106.8000"><ele>20</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
