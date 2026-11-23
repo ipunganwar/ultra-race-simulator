@@ -94,7 +94,10 @@ details.settings > summary {
 .short-sleep { display: block; }
 .beginner .manual-field { display: grid; gap: 4px; min-width: 0; margin-top: 0.4rem; }
 .beginner .sub-item { margin: 0.6rem 0 0 1.6rem; padding-top: 0.6rem; border-top: 1px solid #8884; }
-.beginner .manual-speed { display: grid; gap: 0.6rem; }
+/* Question 3 "Atur sendiri": chip under the level choices, speed fields indented like question 4's sub-items. */
+.beginner .level-manual { margin-left: 1.6rem; }
+.beginner .speed-manual { display: grid; gap: 0.6rem; }
+.beginner .speed-manual > .hint { margin: 0; }
 .beginner .route-facts { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .beginner .manual-field label { font-size: 14px; }
 .beginner .manual-field input { max-width: 12rem; }

@@ -91,11 +91,23 @@ function prefillSleep(choice: SleepChoice, level: PresetLevel, restStyle: RestSt
   return String(Math.min(SLEEP_HOURS_MAX, Math.max(SLEEP_HOURS_MIN, snapped)));
 }
 
-/** Initial sleep choice from a stored preset: a chip when only a chip value is stored, else Atur sendiri. */
+/**
+ * Flat speed the engine gives a level (question 3 prefill for "Atur sendiri"). Level only scales the default flat
+ * speed and the stop rate; the flat speed does not depend on rest style or mass. "" when the engine refuses.
+ */
+function presetFlat(level: PresetLevel, restStyle: RestStyle): string {
+  const r = tryEngine(() => beginnerPreset({ level, restStyle }).settings.flatSpeedKmh);
+  return r.ok ? inputNum(r.value) : "";
+}
+
+/** Question 3 starts on "Atur sendiri" when a speed was stored (also prefs saved before speed moved to question 3). */
+const storedSpeedManual = (applied: BeginnerInput | null): boolean => applied?.flatSpeedKmh !== undefined || applied?.climbSpeedKmh !== undefined;
+
+/** Initial sleep choice (question 4) from a stored preset: a chip when only a chip value is stored, else Atur sendiri. */
 function storedChoice(applied: BeginnerInput | null): SleepChoice {
   const r = applied?.restStyle ?? "tidur-malam";
   if (!applied) return defaultChoice(r);
-  if (applied.stopMinPer100Km !== undefined || applied.flatSpeedKmh !== undefined || applied.climbSpeedKmh !== undefined) return "manual";
+  if (applied.stopMinPer100Km !== undefined) return "manual";
   if (applied.sleepHours === undefined) return defaultChoice(r);
   return SLEEP_HOUR_OPTIONS.find((o) => o === applied.sleepHours) ?? "manual";
 }
@@ -212,7 +224,13 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const [restStyle, setRestStyle] = useState<RestStyle>(applied?.restStyle ?? "tidur-malam");
   const [choice, setChoice] = useState<SleepChoice>(() => storedChoice(applied));
   const [mass, setMass] = useState<string>(applied?.massKg === undefined ? "" : String(applied.massKg));
-  const [flatRaw, setFlatRaw] = useState<string>(applied?.flatSpeedKmh === undefined ? "" : String(applied.flatSpeedKmh));
+  // Question 3 "Atur sendiri": the speed fields replace the level; the input then uses level "sedang" (neutral stop scale).
+  const [speedManual, setSpeedManual] = useState<boolean>(() => storedSpeedManual(applied));
+  // Flat speed: the stored one, else (old prefs with only a climb speed) the stored level's flat speed, so the speed
+  // the rider had is what gets sent with level "sedang".
+  const [flatRaw, setFlatRaw] = useState<string>(() =>
+    applied?.flatSpeedKmh !== undefined ? String(applied.flatSpeedKmh) : applied && storedSpeedManual(applied) ? presetFlat(applied.level, applied.restStyle) : "",
+  );
   // Climb: shows the engine estimate until the rider edits it; only an edited value is sent as climbSpeedKmh.
   const [climbRaw, setClimbRaw] = useState<string>(applied?.climbSpeedKmh === undefined ? "" : String(applied.climbSpeedKmh));
   const [climbDirty, setClimbDirty] = useState<boolean>(applied?.climbSpeedKmh !== undefined);
@@ -225,14 +243,15 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const [applyTried, setApplyTried] = useState(false);
   const touch = (f: Field): void => setTouched((t) => (t[f] ? t : { ...t, [f]: true }));
 
-  const manual = choice === "manual";
+  const manual = choice === "manual"; // question 4 Atur sendiri: sleep + Istirahat total
+  const sentLevel: PresetLevel = speedManual ? "sedang" : level;
   const massKg = parseField(mass);
   const massError = massProblem(massKg);
   const riderMass = massError ? value.riderMassKg : (massKg ?? value.riderMassKg);
 
   // ---- Atur sendiri values (each optional; empty = preset). Validated with engine schemas BEFORE any engine call.
-  const flatValue = manual ? parseField(flatRaw) : undefined;
-  const flatErr = manual ? flatProblem(flatValue) : null;
+  const flatValue = speedManual ? parseField(flatRaw) : undefined;
+  const flatErr = speedManual ? flatProblem(flatValue) : null;
   const sleepValue = manual ? parseField(sleepRaw) : undefined;
   const sleepErr = manual ? sleepProblem(sleepValue) : null;
   const sleepHours: number | undefined = manual ? (sleepErr ? undefined : sleepValue) : choice === "pagi" ? undefined : choice;
@@ -255,7 +274,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
 
   // Base input without the climb speed: drives the climb estimate and its bounds.
   const baseInput: BeginnerInput = {
-    level,
+    level: sentLevel,
     restStyle,
     massKg: riderMass,
     ...(flatValue === undefined || flatErr ? {} : { flatSpeedKmh: flatValue }),
@@ -265,12 +284,12 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const baseOk = !massError && !flatErr && !sleepErr && !restErr;
   const base = baseOk ? tryEngine(() => beginnerPreset(baseInput)) : null;
   const baseSettings = base?.ok ? base.value.settings : null;
-  const bounds = manual && baseOk ? tryEngine(() => climbSpeedBounds(baseInput)) : null;
+  const bounds = speedManual && baseOk ? tryEngine(() => climbSpeedBounds(baseInput)) : null;
   const climbDisabledReason = bounds && !bounds.ok ? bounds.message : null;
   const climbEstimate = baseSettings ? tryEngine(() => climbSpeedFromSettings(baseSettings)) : null;
   const climbShown = climbDirty ? climbRaw : climbEstimate?.ok ? inputNum(climbEstimate.value) : "";
-  const climbValue = manual && climbDirty && !climbDisabledReason ? parseField(climbRaw) : undefined;
-  let climbErr = manual && climbDirty && !climbDisabledReason ? climbProblem(climbValue, bounds?.ok ? bounds.value : null) : null;
+  const climbValue = speedManual && climbDirty && !climbDisabledReason ? parseField(climbRaw) : undefined;
+  let climbErr = speedManual && climbDirty && !climbDisabledReason ? climbProblem(climbValue, bounds?.ok ? bounds.value : null) : null;
 
   const restNow = restKm !== null && baseSettings ? tryEngine(() => totalHoursFromStopRate(baseSettings.stopMinPer100Km, restKm)) : null;
   const restShown = restKm === null ? "" : (restRaw ?? (restNow?.ok ? inputNum(restNow.value) : ""));
@@ -278,7 +297,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const restMax = restMaxRun?.ok ? Math.floor(restMaxRun.value * 10) / 10 : undefined;
 
   const input: BeginnerInput = {
-    level,
+    level: sentLevel,
     restStyle,
     ...(massKg === undefined || massError ? {} : { massKg }),
     ...(flatValue === undefined || flatErr ? {} : { flatSpeedKmh: flatValue }),
@@ -293,7 +312,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const previewRun = useMemo(() => (fieldInvalid ? null : tryApply(value, input)), [fieldInvalid, inputKey, value]);
   let generalErr: string | null = null;
   if (previewRun && !previewRun.ok) {
-    if (previewRun.field === "climbSpeedKmh" && manual && climbDirty) climbErr = previewRun.message;
+    if (previewRun.field === "climbSpeedKmh" && speedManual && climbDirty) climbErr = previewRun.message;
     else generalErr = previewRun.message;
   }
   const preview = previewRun?.ok ? previewRun.preset : null;
@@ -308,12 +327,12 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
     rest: touched.rest ? restErr : null,
     sleep: touched.sleep ? sleepErr : null,
   };
-  // First invalid field in DOM order (sleep, rest, flat, climb, mass): named in the one-line reason and focused.
+  // First invalid field in page order (q3 speed datar, speed tanjakan; q4 tidur, istirahat; berat badan): named and focused.
   const problems: [ApplyField, string | null][] = [
-    ["sleep", sleepErr],
-    ["rest", restErr],
     ["flat", flatErr],
     ["climb", climbErr],
+    ["sleep", sleepErr],
+    ["rest", restErr],
     ["mass", massError],
   ];
   const firstInvalid = problems.find(([, err]) => err !== null)?.[0] ?? null;
@@ -336,10 +355,29 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
 
   function onChoice(c: SleepChoice): void {
     if (c === "manual" && choice !== "manual") {
-      if (sleepRaw.trim() === "") setSleepRaw(prefillSleep(choice, level, restStyle));
-      setTouched(NO_TOUCH);
+      if (sleepRaw.trim() === "") setSleepRaw(prefillSleep(choice, sentLevel, restStyle));
+      setTouched((t) => ({ ...t, sleep: false, rest: false }));
     }
     setChoice(c);
+  }
+
+  /**
+   * Question 3. Picking "Atur sendiri" prefills the flat speed from the last picked level and sends it (the input
+   * switches to level "sedang", so an unsent prefill would silently drop to Sedang speed). The climb field shows the
+   * engine estimate for that input (same flat speed and mass → same number the level had) and is only sent once edited.
+   */
+  function onSpeed(c: PresetLevel | "manual"): void {
+    if (c !== "manual") {
+      setLevel(c);
+      setSpeedManual(false);
+      return;
+    }
+    if (speedManual) return;
+    setFlatRaw(presetFlat(level, restStyle));
+    setClimbRaw("");
+    setClimbDirty(false);
+    setTouched((t) => ({ ...t, flat: false, climb: false }));
+    setSpeedManual(true);
   }
 
   function onStart(startLocal: string): void {
@@ -365,7 +403,7 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
       input.stopMinPer100Km === undefined ? "" : `stop ${fmtNum(input.stopMinPer100Km)} mnt/100 km`,
     ].filter(Boolean);
     setStatus(
-      `Preset dipakai: ${LEVEL_LABELS[level].title}, ${REST_LABELS[restStyle].title}, tidur ${sleepHours === undefined ? "sampai pagi" : fmtHours(sleepHours)}${extra.length ? `, ${extra.join(", ")}` : ""}.`,
+      `Preset dipakai: ${speedManual ? "speed atur sendiri" : LEVEL_LABELS[level].title}, ${REST_LABELS[restStyle].title}, tidur ${sleepHours === undefined ? "sampai pagi" : fmtHours(sleepHours)}${extra.length ? `, ${extra.join(", ")}` : ""}.`,
     );
   }
 
@@ -406,12 +444,12 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
         <input type="datetime-local" id="startLocal" name="startLocal" value={value.startLocal} onChange={(e) => onStart(e.target.value)} />
       </div>
 
-      <fieldset className="q">
+      <fieldset className="q" data-testid="beginner-level">
         <legend className="q-title">3. Seberapa kencang kamu biasanya gowes?</legend>
         <div className="choices">
           {PRESET_LEVELS.map((l) => (
             <label key={l} className="choice">
-              <input type="radio" name={`${ids}-level`} value={l} checked={level === l} onChange={() => setLevel(l)} />
+              <input type="radio" name={`${ids}-level`} value={l} checked={!speedManual && level === l} onChange={() => onSpeed(l)} />
               <span className="choice-text">
                 {LEVEL_LABELS[l].title}
                 <small className="hint choice-hint">{LEVEL_LABELS[l].hint}</small>
@@ -419,6 +457,90 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
             </label>
           ))}
         </div>
+        {/* Same radio group as the levels (arrow keys move through all four); same chip style as question 4. */}
+        <div className="chip-radios level-manual">
+          <label className="chip-radio">
+            <input type="radio" name={`${ids}-level`} value="manual" checked={speedManual} onChange={() => onSpeed("manual")} />
+            Atur sendiri (opsional)
+          </label>
+        </div>
+        {speedManual && (
+          <div className="sub-item speed-manual" data-testid="beginner-speed">
+            <p className="hint" data-testid="beginner-speed-level-hint">
+              Lama stop ikut skala Sedang, kecuali Istirahat total diisi.
+            </p>
+            <div className="manual-field">
+              <label htmlFor={`${ids}-flat`}>Speed datar saat masih segar (km/j)</label>
+              <input
+                id={`${ids}-flat`}
+                name="beginnerFlatSpeedKmh"
+                type="number"
+                inputMode="decimal"
+                min={FlatSpeedSchema.minValue ?? undefined}
+                max={FlatSpeedSchema.maxValue ?? undefined}
+                step="any"
+                placeholder={baseSettings && flatValue === undefined ? inputNum(baseSettings.flatSpeedKmh) : undefined}
+                value={flatRaw}
+                onChange={(e) => {
+                  setFlatRaw(e.target.value);
+                  touch("flat");
+                }}
+                onBlur={() => touch("flat")}
+                aria-invalid={Boolean(shown.flat)}
+                aria-describedby={describedBy(`${ids}-flat-hint`, shown.flat && `${ids}-flat-err`)}
+              />
+              <small id={`${ids}-flat-hint`} className="hint">
+                Isi speed kamu di jalan datar waktu badan masih segar, misalnya di jam pertama. Jangan pakai rata-rata satu ride dari Strava, karena capeknya udah dihitung otomatis.
+              </small>
+              {shown.flat && (
+                <small id={`${ids}-flat-err`} className="err" data-testid="beginner-flat-error">
+                  {shown.flat}
+                </small>
+              )}
+            </div>
+            <div className="manual-field">
+              <label htmlFor={`${ids}-climb`}>Speed di tanjakan (km/j)</label>
+              <input
+                id={`${ids}-climb`}
+                name="beginnerClimbSpeedKmh"
+                type="number"
+                inputMode="decimal"
+                min={bounds?.ok ? bounds.value.minKmh : undefined}
+                max={bounds?.ok ? bounds.value.maxKmh : undefined}
+                step={0.1}
+                value={climbDisabledReason ? "" : climbShown}
+                disabled={Boolean(climbDisabledReason)}
+                onChange={(e) => {
+                  setClimbRaw(e.target.value);
+                  setClimbDirty(true);
+                  touch("climb");
+                }}
+                onBlur={() => touch("climb")}
+                aria-invalid={Boolean(shown.climb)}
+                aria-describedby={describedBy(`${ids}-climb-hint`, shown.climb && `${ids}-climb-err`)}
+                data-dirty={climbDirty ? "true" : "false"}
+              />
+              <small id={`${ids}-climb-hint`} className={climbDisabledReason ? "err" : "hint"} data-testid="beginner-climb-hint">
+                {climbDisabledReason ?? (
+                  <>
+                    Speed di tanjakan sekitar {fmtNum(CLIMB_REF_GRADE_PCT)}%. Angka awalnya estimasi, ganti kalau kamu tau angka sendiri.
+                    {bounds?.ok && " "}
+                    {bounds?.ok && (
+                      <span data-testid="beginner-climb-bounds">
+                        Masuk akal: {fmtNum(bounds.value.minKmh)}–{fmtNum(bounds.value.maxKmh)} km/j untuk setting kamu.
+                      </span>
+                    )}
+                  </>
+                )}
+              </small>
+              {shown.climb && (
+                <small id={`${ids}-climb-err`} className="err" data-testid="beginner-climb-error">
+                  {shown.climb}
+                </small>
+              )}
+            </div>
+          </div>
+        )}
       </fieldset>
 
       <fieldset className="q">
@@ -538,82 +660,6 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           </div>
         )}
       </fieldset>
-
-      {manual && (
-        <fieldset className="q manual-speed" data-testid="beginner-speed">
-          <legend className="q-title">Atur sendiri: speed (opsional)</legend>
-          <div className="manual-field">
-            <label htmlFor={`${ids}-flat`}>Speed datar saat masih segar (km/j)</label>
-            <input
-              id={`${ids}-flat`}
-              name="beginnerFlatSpeedKmh"
-              type="number"
-              inputMode="decimal"
-              min={FlatSpeedSchema.minValue ?? undefined}
-              max={FlatSpeedSchema.maxValue ?? undefined}
-              step="any"
-              placeholder={baseSettings && flatValue === undefined ? inputNum(baseSettings.flatSpeedKmh) : undefined}
-              value={flatRaw}
-              onChange={(e) => {
-                setFlatRaw(e.target.value);
-                touch("flat");
-              }}
-              onBlur={() => touch("flat")}
-              aria-invalid={Boolean(shown.flat)}
-              aria-describedby={describedBy(`${ids}-flat-hint`, shown.flat && `${ids}-flat-err`)}
-            />
-            <small id={`${ids}-flat-hint`} className="hint">
-              Isi speed kamu di jalan datar waktu badan masih segar, misalnya di jam pertama. Jangan pakai rata-rata satu ride dari Strava, karena capeknya udah dihitung otomatis.
-            </small>
-            {shown.flat && (
-              <small id={`${ids}-flat-err`} className="err" data-testid="beginner-flat-error">
-                {shown.flat}
-              </small>
-            )}
-          </div>
-          <div className="manual-field">
-            <label htmlFor={`${ids}-climb`}>Speed di tanjakan (km/j)</label>
-            <input
-              id={`${ids}-climb`}
-              name="beginnerClimbSpeedKmh"
-              type="number"
-              inputMode="decimal"
-              min={bounds?.ok ? bounds.value.minKmh : undefined}
-              max={bounds?.ok ? bounds.value.maxKmh : undefined}
-              step={0.1}
-              value={climbDisabledReason ? "" : climbShown}
-              disabled={Boolean(climbDisabledReason)}
-              onChange={(e) => {
-                setClimbRaw(e.target.value);
-                setClimbDirty(true);
-                touch("climb");
-              }}
-              onBlur={() => touch("climb")}
-              aria-invalid={Boolean(shown.climb)}
-              aria-describedby={describedBy(`${ids}-climb-hint`, shown.climb && `${ids}-climb-err`)}
-              data-dirty={climbDirty ? "true" : "false"}
-            />
-            <small id={`${ids}-climb-hint`} className={climbDisabledReason ? "err" : "hint"} data-testid="beginner-climb-hint">
-              {climbDisabledReason ?? (
-                <>
-                  Speed di tanjakan sekitar {fmtNum(CLIMB_REF_GRADE_PCT)}%. Angka awalnya estimasi, ganti kalau kamu tau angka sendiri.
-                  {bounds?.ok && " "}
-                  {bounds?.ok && (
-                    <span data-testid="beginner-climb-bounds">
-                      Masuk akal: {fmtNum(bounds.value.minKmh)}–{fmtNum(bounds.value.maxKmh)} km/j untuk setting kamu.
-                    </span>
-                  )}
-                </>
-              )}
-            </small>
-            {shown.climb && (
-              <small id={`${ids}-climb-err`} className="err" data-testid="beginner-climb-error">
-                {shown.climb}
-              </small>
-            )}
-          </div>
-        </fieldset>
-      )}
 
       <div className="q">
         <label htmlFor={`${ids}-mass`} className="q-title">
