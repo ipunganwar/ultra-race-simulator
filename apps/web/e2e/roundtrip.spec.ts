@@ -1,7 +1,24 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
 const RIDE = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/ride-synthetic.gpx", import.meta.url));
+
+/** Text once it stops changing (re-runs are debounced, and several inputs can trigger one). */
+async function settled(loc: Locator): Promise<string> {
+  let prev: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const t = await loc.textContent();
+        const same = t === prev;
+        prev = t;
+        return same;
+      },
+      { intervals: [800], timeout: 20_000 },
+    )
+    .toBe(true);
+  return prev ?? "";
+}
 
 test("GPX → Web Worker → result, settings validation, arrivals, persistence", async ({ page }) => {
   const consoleErrors: string[] = [];
@@ -16,7 +33,6 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   const base = page.getByTestId("total-base");
   await expect(base).toHaveText(/\d+j \d{2}m/);
   await expect(page.getByTestId("result")).toContainText("30.0 km");
-  const baseBefore = await base.textContent();
 
   // Arrival table: durations until a start time is set, then clock times.
   const arrivals = page.getByTestId("arrivals");
@@ -26,12 +42,14 @@ test("GPX → Web Worker → result, settings validation, arrivals, persistence"
   await expect(arrivals.locator("tbody tr")).toHaveCount(3);
   await page.locator('input[type="datetime-local"]').fill("2026-12-01T05:00");
   await expect(arrivals).not.toContainText("+");
+  // The start time changes night effects, so let that re-run finish first.
+  const baseBefore = await settled(base);
 
   // Speed mode is the default (no power meter); changing flat speed re-runs the simulation in the worker.
   await expect(page.locator('input[name="ftpW"]')).toHaveCount(0);
   await page.locator('input[name="flatSpeedKmh"]').fill("28");
-  await expect(base).not.toHaveText(baseBefore ?? "");
-  const speedTotal = (await base.textContent()) ?? "";
+  await expect(base).not.toHaveText(baseBefore);
+  const speedTotal = await settled(base);
   // Power mode is still available (FTP 300 × 65 % ≫ the 24–28 km/h equivalent → faster).
   await page.getByRole("combobox", { name: "Mode pacing" }).selectOption("power");
   await page.locator('input[name="ftpW"]').fill("300");

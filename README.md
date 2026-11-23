@@ -99,6 +99,10 @@ Start, cutoff jam dinding, jam tiba, dan sunrise/sunset ditampilkan dalam time z
   - `interval`: tiap N jam riding.
   - `planned`: di km tertentu dan/atau di checkpoint dengan menit tidur > 0.
   - `both`: gabungan keduanya; counter interval di-reset setiap kali tidur.
+  - `clock` ("Jam tertentu (malam)"): tidur kalau jam lokal event sudah masuk jendela tidur (default mulai 22:00, selama 4 jam) **dan** sudah riding minimal N jam sejak start atau tidur terakhir (default 6). Rider bangun jam tertentu (default 06:30), dan durasinya di-clamp ke min–max (default 180–600 mnt). Kalau jam bangun dikosongkan, dipakai durasi tetap (`Durasi tidur interval`), tetap kena clamp. Ada dua aturan tambahan:
+    - *gas terus*: kalau estimasi sisa riding < N jam (default 2), jendela tidur dilewati;
+    - *safety*: kalau sudah melek ≥ N jam (default 30), rider tidur di mana pun, jam berapa pun.
+    Butuh waktu start dan time zone event; tanpa waktu start tidak ada tidur yang dihitung (muncul peringatan). Skenario optimis/konservatif mengalikan durasi tidur dengan faktor stop (±25%), setelah clamp.
   - `none`: tanpa tidur.
   - Tidur memulihkan 50% fatigue (placeholder).
 - **Malam:** posisi matahari dihitung sendiri pakai algoritma NOAA/Meeus (tanpa dependency runtime dan aman dipakai di worker). Hasilnya dites terhadap `suncalc`: sunrise/sunset dalam ±2 menit. Segmen dianggap malam kalau elevasi matahari < −0,833° di posisi dan jam segmen itu. Saat malam, power dikali faktor malam (default 90%) dan speed di-cap (default 45 km/h). **Dua angka ini placeholder, belum dikalibrasi.** Butuh waktu start; tanpa waktu start, efek malam tidak dihitung dan muncul peringatan.
@@ -149,7 +153,36 @@ Default planner sekarang memakai **speed mode**. Angka yang ditandai "kalibrasi"
 - Fatigue tercampur dengan malam, panas, angin, dan medan.
 - Massa rider tidak diketahui, sehingga faktor tanjakan menyerap error massa. Kalau massa diubah, kecepatan tanjakan ikut berubah.
 - Max speed 30 adalah nilai terendah yang dicoba di grid.
-- Model tidur interval tidak bisa meniru pola "tidur malam jam 22–23": inilah sumber error elapsed terbesar (C +22%).
+- Model tidur interval tidak bisa meniru pola "tidur malam jam 22–23": inilah sumber error elapsed terbesar (C +22%). Mode `clock` sudah dicoba untuk ini; lihat di bawah.
 - Ascent dari engine (smoothing 500 m) lebih rendah dari ascent perangkat. Contoh ride A: 1.255 m vs 1.899 m.
 - Semua angka tetap bisa diubah di form.
 
+### Model tidur jam (`clock`) vs interval
+
+Pembanding diuji leave-one-out di 3 ride yang sama, dengan model speed/stop yang sama. Yang beda cuma model tidurnya:
+- **interval (stats)**: default yang sekarang dipakai. Parameternya diambil dari statistik long stop.
+- **interval (tuned)**: jam dan durasi di-grid ke error elapsed. Ini pembanding yang adil buat `clock`, karena `clock` juga di-fit ke elapsed.
+- **clock (tuned)**: grid jam mulai 21:00–23:30, min riding {6, 8, 10} j, jam bangun 05:00–07:30, gas terus {0, 2, 4} j. Nilai yang di-fix: jendela 4 j, clamp 180–600 mnt, safety 30 j.
+
+| Ride (LOO) | interval (stats) moving / elapsed | interval (tuned) | clock (tuned) | Tidur aktual vs model (stats / tuned / clock) |
+|---|---|---|---|---|
+| A 218 km | +1,7% / +6,2% | +1,7% / +6,2% | +1,7% / +6,2% | 0 vs 0 / 0 / 0 |
+| B 581 km | +0,4% / −9,1% | +2,4% / −17,6% (range **meleset**) | −0,2% / **−5,0%** | 2 (17j) vs 2 (12j30) / 1 (7j) / 2 (15j) |
+| C 499 km | −5,3% / +22,1% (range **meleset**) | −3,9% / **+3,8%** | −4,9% / +24,8% | 1 (6j15) vs 2 (17j) / 1 (9j) / 2 (18j) |
+| \|elapsed\| rata-rata | 12,5% | 9,2% | 12,0% | |
+| RMS elapsed | 14,2% | 11,0% | 15,0% | |
+| Range berisi aktual | 2/3 | 2/3 | 3/3 | |
+
+**Kesimpulan: `clock` tidak terbukti lebih baik out-of-sample, jadi default tetap `interval` (11 j / 465 mnt).**
+- `clock` menang jauh di B (−5% vs −9%).
+- Tapi `clock` kalah di C (+25%). Di C, rider gas terus ke finish di malam kedua. Satu-satunya ride yang menunjukkan perilaku "gas terus" itu adalah C sendiri, jadi waktu C ditinggal (LOO), fit-nya memilih `gas terus = 0` dan model tidur 2×.
+- Interval tuned malah punya rata-rata terbaik, tapi meleset di B, dan dengan 3 ride bedanya belum meyakinkan. Default interval juga tidak diubah.
+- Kalau di-fit ke ketiga ride (in-sample), `clock` dapat elapsed +5,7 / −1,4 / +3,2%. Angka ini **bukan** bukti, karena dinilai dari data yang sama dengan yang dipakai fit.
+
+**Default mode `clock`** (fit gabungan 3 ride, dipakai kalau user memilih mode ini):
+- mulai tidur 22:00; bangun 06:30;
+- min riding 6 j. Ini nilai terendah di grid dan lemah teridentifikasi; jam mulai jendela yang lebih banyak menentukan;
+- gas terus kalau sisa < 2 j.
+- Placeholder (tidak di-fit): jendela 4 j, clamp 180–600 mnt, safety 30 j melek.
+
+Asumsi massa total 84 kg tetap berlaku. Ride diasumsikan di zona `Asia/Jakarta` (`--tz`). Run lengkap `pnpm calibrate` sekarang sekitar 5,5 menit.

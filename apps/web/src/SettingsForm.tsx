@@ -10,7 +10,9 @@ type NonNumericKey =
   | "sleepMode"
   | "plannedSleeps"
   | "checkpoints"
-  | "nightEnabled";
+  | "nightEnabled"
+  | "clockSleepStart"
+  | "clockWake";
 type NumericKey = Exclude<keyof PlannerSettings, NonNumericKey>;
 type SleepMode = PlannerSettings["sleepMode"];
 type CutoffKind = PlannerSettings["checkpoints"][number]["cutoffKind"];
@@ -24,6 +26,8 @@ interface Field {
 }
 
 const usesInterval = (d: Draft): boolean => d.sleepMode === "interval" || d.sleepMode === "both";
+const usesClock = (d: Draft): boolean => d.sleepMode === "clock";
+const SLEEP_MODES: readonly SleepMode[] = ["interval", "planned", "both", "clock", "none"];
 
 const RIDER_FIELDS: Field[] = [
   { key: "riderMassKg", label: "Massa rider (kg)", step: 0.5 },
@@ -42,7 +46,13 @@ const RIDER_FIELDS: Field[] = [
 const STOP_FIELDS: Field[] = [
   { key: "stopMinPer100Km", label: "Stop pendek (menit/100 km)", step: 1, hint: "kalibrasi: 130; stop checkpoint ikut dihitung" },
   { key: "sleepAfterRidingHours", label: "Tidur tiap (jam riding)", step: 1, hint: "kalibrasi: 11", show: usesInterval },
-  { key: "sleepDurationMin", label: "Durasi tidur interval (menit)", step: 5, hint: "kalibrasi: 465", show: usesInterval },
+  { key: "sleepDurationMin", label: "Durasi tidur interval (menit)", step: 5, hint: "kalibrasi: 465; mode jam: dipakai kalau jam bangun kosong", show: (d) => usesInterval(d) || (usesClock(d) && d.clockWake === "") },
+  { key: "clockMinRidingH", label: "Min. riding sebelum tidur (jam)", step: 0.5, hint: "kalibrasi: 6 (lemah)", show: usesClock },
+  { key: "clockWindowH", label: "Jendela tidur (jam)", step: 0.5, hint: "placeholder: 4", show: usesClock },
+  { key: "sleepMinDurationMin", label: "Durasi tidur min (menit)", step: 15, hint: "placeholder: 180", show: usesClock },
+  { key: "sleepMaxDurationMin", label: "Durasi tidur max (menit)", step: 15, hint: "placeholder: 600", show: usesClock },
+  { key: "clockMaxAwakeH", label: "Paksa tidur setelah melek (jam)", step: 1, hint: "safety, placeholder: 30", show: usesClock },
+  { key: "clockSkipIfFinishWithinH", label: "Gas terus kalau finish < (jam)", step: 0.5, hint: "kalibrasi: 2", show: usesClock },
   { key: "cutoffMarginMin", label: "Margin cutoff (menit)", step: 5, hint: "di bawah ini = tipis" },
 ];
 const NIGHT_FIELDS: Field[] = [
@@ -72,6 +82,8 @@ interface Draft {
   startLocal: string;
   timeZone: string;
   sleepMode: SleepMode;
+  clockSleepStart: string;
+  clockWake: string;
   nightEnabled: boolean;
   checkpoints: CpDraft[];
   plannedSleeps: SleepDraft[];
@@ -89,6 +101,8 @@ function toDraft(s: PlannerSettings): Draft {
     startLocal: s.startLocal,
     timeZone: s.timeZone,
     sleepMode: s.sleepMode,
+    clockSleepStart: s.clockSleepStart,
+    clockWake: s.clockWake,
     nightEnabled: s.nightEnabled,
     checkpoints: s.checkpoints.map((c) => ({
       id: c.id,
@@ -113,6 +127,8 @@ function toCandidate(d: Draft, base: PlannerSettings): Record<string, unknown> {
     startLocal: d.startLocal,
     timeZone: d.timeZone.trim(),
     sleepMode: d.sleepMode,
+    clockSleepStart: d.clockSleepStart,
+    clockWake: d.clockWake,
     nightEnabled: d.nightEnabled,
     checkpoints: d.checkpoints.map((cp) => ({
       id: cp.id,
@@ -292,18 +308,40 @@ export function SettingsForm({ value, onValidChange, waypointCheckpoints, skippe
               value={draft.sleepMode}
               onChange={(e) => {
                 const v = e.target.value;
-                const mode: SleepMode = v === "planned" || v === "both" || v === "none" ? v : "interval";
+                const mode: SleepMode = SLEEP_MODES.find((m) => m === v) ?? "interval";
                 update({ ...draft, sleepMode: mode });
               }}
             >
               <option value="interval">Tiap N jam riding</option>
               <option value="planned">Di km / checkpoint pilihan</option>
               <option value="both">Keduanya</option>
+              <option value="clock">Jam tertentu (malam)</option>
               <option value="none">Tanpa tidur</option>
             </select>
           </label>
+          {usesClock(draft) && (
+            <>
+              <label>
+                Mulai tidur jam
+                <small className="hint"> · kalibrasi: 22:00, jam lokal event</small>
+                <input type="time" name="clockSleepStart" value={draft.clockSleepStart} onChange={(e) => update({ ...draft, clockSleepStart: e.target.value })} />
+                {err("clockSleepStart")}
+              </label>
+              <label>
+                Bangun jam
+                <small className="hint"> · kalibrasi: 06:30; kosong = durasi tetap</small>
+                <input type="time" name="clockWake" value={draft.clockWake} onChange={(e) => update({ ...draft, clockWake: e.target.value })} />
+                {err("clockWake")}
+              </label>
+            </>
+          )}
           {STOP_FIELDS.map(numField)}
         </div>
+        {usesClock(draft) && !draft.startLocal && (
+          <p className="hint" data-testid="clock-needs-start">
+            Mode jam butuh waktu start (bagian Event); tanpa itu tidak ada tidur yang dihitung.
+          </p>
+        )}
         {plannedOn && (
           <div className="sub">
             <strong>Tidur terencana</strong> <small className="hint">· atau isi kolom "Tidur" di checkpoint</small>
