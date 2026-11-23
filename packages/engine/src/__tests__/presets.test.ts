@@ -4,11 +4,14 @@ import { RHO_SEA_LEVEL, solveSpeedMs } from "../physics";
 import { DEFAULT_PLANNER_SETTINGS, PlannerSettingsSchema, basePowerFromSettings, toSimulationInputs, totalMassKg } from "../planner";
 import {
   CLIMB_REF_GRADE_PCT,
+  CLIMB_SPEED_KMH_MAX,
+  CLIMB_SPEED_KMH_MIN,
   FREQUENT_STOP_MIN_PER_100KM,
   PRESET_LEVELS,
   REST_STYLES,
   SLEEP_HOUR_OPTIONS,
   beginnerPreset,
+  climbSpeedBounds,
   climbSpeedFromSettings,
   stopRateFromTotalHours,
   totalHoursFromStopRate,
@@ -294,6 +297,80 @@ describe("beginner presets", () => {
     expect(b).toEqual(a);
     expect(a.settings).toEqual(DEFAULT_PLANNER_SETTINGS);
     expect(a.meta.confidence).toBe("dikalibrasi");
+  });
+
+
+
+  it("climbSpeedBounds for the default input is 3.1–11.9 km/h", () => {
+    expect(climbSpeedBounds({ level: "sedang", restStyle: "tidur-malam" })).toEqual({ minKmh: 3.1, maxKmh: 11.9 });
+  });
+
+  it("climbSpeedBounds is exactly the range beginnerPreset accepts, at 0.1 km/h steps", () => {
+    const cases: BeginnerInput[] = [
+      { level: "sedang", restStyle: "tidur-malam" },
+      { level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 18 },
+      { level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 30 },
+      { level: "sedang", restStyle: "tidur-malam", massKg: 70 },
+    ];
+    for (const input of cases) {
+      const { minKmh, maxKmh } = climbSpeedBounds(input);
+      const minT = Math.round(minKmh * 10);
+      const maxT = Math.round(maxKmh * 10);
+      for (let t = minT; t <= maxT; t++) {
+        const v = Number((t / 10).toFixed(1));
+        expect(() => beginnerPreset({ ...input, climbSpeedKmh: v }), `${JSON.stringify(input)} v=${v}`).not.toThrow();
+      }
+      const below = Number(((minT - 1) / 10).toFixed(1));
+      const above = Number(((maxT + 1) / 10).toFixed(1));
+      if (below >= CLIMB_SPEED_KMH_MIN && below <= CLIMB_SPEED_KMH_MAX) {
+        expect(() => beginnerPreset({ ...input, climbSpeedKmh: below })).toThrow(ZodError);
+      }
+      if (above >= CLIMB_SPEED_KMH_MIN && above <= CLIMB_SPEED_KMH_MAX) {
+        expect(() => beginnerPreset({ ...input, climbSpeedKmh: above })).toThrow(ZodError);
+      }
+    }
+  });
+
+  it("climbSpeedBounds ignores input.climbSpeedKmh, even when that value is invalid", () => {
+    const base = { level: "sedang" as const, restStyle: "tidur-malam" as const };
+    const expected = climbSpeedBounds(base);
+    expect(climbSpeedBounds({ ...base, climbSpeedKmh: 10 })).toEqual(expected);
+    expect(climbSpeedBounds({ ...base, climbSpeedKmh: 99 })).toEqual(expected);
+  });
+
+  it("climbSpeedBounds throws the same ZodError as beginnerPreset for an invalid flat speed", () => {
+    const input: BeginnerInput = { level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 9 };
+    const fromPreset = (() => {
+      try {
+        beginnerPreset(input);
+        throw new Error("expected ZodError");
+      } catch (e) {
+        return e;
+      }
+    })();
+    const fromBounds = (() => {
+      try {
+        climbSpeedBounds(input);
+        throw new Error("expected ZodError");
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(fromPreset).toBeInstanceOf(ZodError);
+    expect(fromBounds).toBeInstanceOf(ZodError);
+    expect((fromBounds as ZodError).issues).toEqual((fromPreset as ZodError).issues);
+    expect(() => climbSpeedBounds({ level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 51 })).toThrow(ZodError);
+  });
+
+  it("climbSpeedBounds throws when no 0.1-step climb speed is valid", () => {
+    const input: BeginnerInput = { level: "sedang", restStyle: "tidur-malam", flatSpeedKmh: 10 };
+    expect(() => climbSpeedBounds(input)).toThrow(ZodError);
+    try {
+      climbSpeedBounds(input);
+    } catch (e) {
+      expect(e).toBeInstanceOf(ZodError);
+      expect((e as ZodError).issues[0]?.message).toContain("Tidak ada speed tanjakan yang cocok dengan speed datar 10 km/j");
+    }
   });
 
 });

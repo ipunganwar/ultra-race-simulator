@@ -182,22 +182,70 @@ export function climbSpeedFromSettings(settings: PlannerSettings, gradePct = CLI
   return Math.round(vMs * 3.6 * 10) / 10;
 }
 
+/** Same conversion the climbSpeedKmh validator uses: integer % at CLIMB_REF_GRADE_PCT, plus the flat/range checks. */
+function evaluateClimbSpeed(
+  climbSpeedKmh: number,
+  flatSpeedKmh: number,
+  settings: PlannerSettings,
+): { ok: true; pct: number } | { ok: false; reason: "flat" | "power"; pct: number } {
+  const pct = climbPowerPctFromClimbSpeed(climbSpeedKmh, settings);
+  if (!(climbSpeedKmh < flatSpeedKmh)) return { ok: false, reason: "flat", pct };
+  if (!PlannerSettingsSchema.shape.climbPowerPct.safeParse(pct).success) {
+    return { ok: false, reason: "power", pct };
+  }
+  return { ok: true, pct };
+}
+
 function applyClimbSpeed(climbSpeedKmh: number, flatSpeedKmh: number, settings: PlannerSettings): number {
-  if (!(climbSpeedKmh < flatSpeedKmh)) {
+  const result = evaluateClimbSpeed(climbSpeedKmh, flatSpeedKmh, settings);
+  if (result.ok) return result.pct;
+  if (result.reason === "flat") {
     zodFail(
       "climbSpeedKmh",
       `Speed tanjakan ${climbSpeedKmh} km/j harus lebih kecil dari speed datar ${flatSpeedKmh} km/j.`,
     );
   }
-  const pct = climbPowerPctFromClimbSpeed(climbSpeedKmh, settings);
-  const parsed = PlannerSettingsSchema.shape.climbPowerPct.safeParse(pct);
-  if (!parsed.success) {
+  zodFail(
+    "climbSpeedKmh",
+    `Speed tanjakan ${climbSpeedKmh} km/j nggak cocok dengan speed datar ${flatSpeedKmh} km/j (butuh tenaga ${result.pct}% dari datar; batas 50–200%).`,
+  );
+}
+
+function tenthsKmh(t: number): number {
+  return Number((t / 10).toFixed(1));
+}
+
+/** Whether beginnerPreset would accept this climbSpeedKmh once the 3–30 km/h schema has passed. */
+function climbSpeedWouldBeAccepted(climbSpeedKmh: number, settings: PlannerSettings): boolean {
+  return ClimbSpeedKmhSchema.safeParse(climbSpeedKmh).success && evaluateClimbSpeed(climbSpeedKmh, settings.flatSpeedKmh, settings).ok;
+}
+
+/**
+ * Inclusive range of climb speeds (km/h, multiples of 0.1) that `beginnerPreset` would accept for
+ * `climbSpeedKmh` with this input. Ignores `input.climbSpeedKmh`. Uses the same settings (flat speed
+ * after override or level scaling, mass, etc.) and the same conversion as the validator.
+ * Invalid base input (for example a bad flatSpeedKmh) throws the same ZodError `beginnerPreset` would.
+ * If no 0.1-step value is valid, throws a ZodError rather than returning min > max.
+ */
+export function climbSpeedBounds(input: BeginnerInput): { minKmh: number; maxKmh: number } {
+  const { climbSpeedKmh: _ignored, ...base } = input;
+  const settings = buildPresetSettings(base, LEVEL_FACTOR[input.level]);
+  let minKmh: number | undefined;
+  let maxKmh: number | undefined;
+  for (let t = Math.round(CLIMB_SPEED_KMH_MIN * 10); t <= Math.round(CLIMB_SPEED_KMH_MAX * 10); t++) {
+    const v = tenthsKmh(t);
+    if (climbSpeedWouldBeAccepted(v, settings)) {
+      if (minKmh === undefined) minKmh = v;
+      maxKmh = v;
+    }
+  }
+  if (minKmh === undefined || maxKmh === undefined) {
     zodFail(
       "climbSpeedKmh",
-      `Speed tanjakan ${climbSpeedKmh} km/j nggak cocok dengan speed datar ${flatSpeedKmh} km/j (butuh tenaga ${pct}% dari datar; batas 50–200%).`,
+      `Tidak ada speed tanjakan yang cocok dengan speed datar ${settings.flatSpeedKmh} km/j (harus ${CLIMB_SPEED_KMH_MIN}–${CLIMB_SPEED_KMH_MAX} km/j, lebih kecil dari speed datar, dan tenaga 50–200% di tanjakan ${CLIMB_REF_GRADE_PCT}%).`,
     );
   }
-  return parsed.data;
+  return { minKmh, maxKmh };
 }
 
 /**
