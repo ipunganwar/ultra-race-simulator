@@ -14,6 +14,7 @@ import {
   PRESET_LEVELS,
   REST_STYLES,
   RoutePlanSchema,
+  ClimbSpeedKmhSchema,
   SleepHoursSchema,
   detectRouteFormat,
   migrateLegacySettings,
@@ -88,6 +89,10 @@ const UiPrefsSchema = z.object({
       sleepHours: SleepHoursSchema.optional().catch(undefined),
       // Manual short-stop rate (Atur sendiri): engine range, default unwrapped; a bad value drops only this field.
       stopMinPer100Km: PlannerSettingsSchema.shape.stopMinPer100Km.unwrap().optional().catch(undefined),
+      // Manual fresh flat speed (Atur sendiri): engine range, default unwrapped; a bad value drops only this field.
+      flatSpeedKmh: PlannerSettingsSchema.shape.flatSpeedKmh.unwrap().optional().catch(undefined),
+      // Manual climb speed, stored only when the rider edited it (the estimate is never saved); engine schema.
+      climbSpeedKmh: ClimbSpeedKmhSchema.optional().catch(undefined),
     })
     .nullable(),
 });

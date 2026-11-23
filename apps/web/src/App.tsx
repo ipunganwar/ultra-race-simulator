@@ -16,7 +16,8 @@ import { ArrivalTable } from "./ArrivalTable";
 import { CheckpointResults } from "./CheckpointResults";
 import { RouteList } from "./RouteList";
 import { SettingsForm } from "./SettingsForm";
-import { BeginnerPanel, applyPreset, matchesPreset } from "./BeginnerPanel";
+import { BeginnerPanel, type BeginnerPreview } from "./BeginnerPanel";
+import { createLatestGuard } from "./latest";
 import { ResultSummary } from "./ResultSummary";
 import { getSim } from "./simClient";
 import type { RunOutput } from "./sim.worker";
@@ -80,7 +81,12 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [out, setOut] = useState<RunOutput | null>(null);
   const [ui, setUi] = useState<UiPrefs>(loadUiPrefs);
-  const runId = useRef(0);
+  // One worker path for both modes: newest request wins (see latest.ts), older results are dropped.
+  const runs = useRef(createLatestGuard());
+  /** Pemula live preview: the preset applied to the current settings (last VALID one; shared settings untouched). */
+  const [preview, setPreview] = useState<BeginnerPreview | null>(null);
+  /** True while the Pemula inputs are invalid: the shown result is the last valid preview, not the current input. */
+  const [previewStale, setPreviewStale] = useState(false);
 
   const plan = route?.plan ?? orphanPlan;
   // One stable merged object per (global, plan) pair: the form resets its draft only when this identity
@@ -129,17 +135,31 @@ export function App() {
     else setOrphanPlan(p);
   }
 
-  // Re-simulate (debounced) whenever the route or valid settings change. Latest run wins.
+  const onPreview = useCallback((p: BeginnerPreview | null): void => {
+    if (p === null) {
+      setPreviewStale(true);
+      return;
+    }
+    setPreviewStale(false);
+    // Same content → keep the old object so the simulation effect does not run again.
+    setPreview((cur) => (cur && cur.confidence === p.confidence && JSON.stringify(cur.settings) === JSON.stringify(p.settings) ? cur : p));
+  }, []);
+
+  // Pemula shows the live preview; Lengkap (and Pemula before its first preview) shows the shared settings.
+  const pemula = ui.mode === "pemula";
+  const simSettings = pemula && preview ? preview.settings : settings;
+
+  // Re-simulate (debounced) whenever the route or the settings to show change. Latest run wins.
   useEffect(() => {
     if (!route) return;
-    const id = ++runId.current;
+    const id = runs.current.next();
     const src = { id: route.meta.id, bytes: route.bytes };
+    setBusy(true);
     const t = setTimeout(() => {
-      setBusy(true);
       getSim()
-        .run(src, settings)
+        .run(src, simSettings)
         .then((res) => {
-          if (id !== runId.current) return;
+          if (!runs.current.isLatest(id)) return;
           setOut(res);
           setError(null);
           const km = Math.round(res.distanceM / 100) / 10;
@@ -148,16 +168,16 @@ export function App() {
           }
         })
         .catch((err: unknown) => {
-          if (id !== runId.current) return;
+          if (!runs.current.isLatest(id)) return;
           setOut(null);
           setError(err instanceof Error ? err.message : String(err));
         })
         .finally(() => {
-          if (id === runId.current) setBusy(false);
+          if (runs.current.isLatest(id)) setBusy(false);
         });
-    }, 250);
+    }, pemula ? 300 : 250);
     return () => clearTimeout(t);
-  }, [route, settings, refreshRoutes]);
+  }, [route, simSettings, pemula, refreshRoutes]);
 
   async function onRouteFile(e: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = e.target.files?.[0];
@@ -227,8 +247,9 @@ export function App() {
   const tz = settings.timeZone;
   const startMissing = settings.startLocal === "";
   const warnings = out ? splitWarnings(out.warnings, startMissing) : { promoted: [], rest: [] };
-  // "dikalibrasi" / "perkiraan kasar" comes from the engine; shown in Pemula while the settings are still the preset's.
-  const confidence = ui.mode === "pemula" && ui.applied && matchesPreset(settings, ui.applied) ? applyPreset(settings, ui.applied).preset.meta.confidence : null;
+  // "dikalibrasi" / "perkiraan kasar" is the engine's meta.confidence of the previewed preset (Pemula only).
+  const confidence = pemula && preview ? preview.confidence : null;
+  const previewStatus: "computing" | "stale" | null = !pemula ? null : previewStale ? "stale" : busy ? "computing" : null;
 
   const fileInput = (
     <input
@@ -246,7 +267,14 @@ export function App() {
       <legend>Mode pengaturan</legend>
       {(["pemula", "lengkap"] as const).map((m) => (
         <label key={m}>
-          <input type="radio" name="ui-mode" value={m} checked={ui.mode === m} onChange={() => setUi({ ...ui, mode: m })} />
+          <input type="radio" name="ui-mode" value={m} checked={ui.mode === m} onChange={() => {
+              if (m === "lengkap") {
+                setPreview(null);
+                setPreviewStale(false);
+              }
+              setUi({ ...ui, mode: m });
+            }}
+          />
           {m === "pemula" ? "Pemula" : "Lengkap"}
         </label>
       ))}
@@ -263,6 +291,10 @@ export function App() {
           routeName={route?.meta.name ?? null}
           applied={ui.applied}
           onApplied={(applied) => setUi({ ...ui, applied })}
+          onPreview={onPreview}
+          routeKm={out ? out.distanceM / 1000 : null}
+          routeAscentM={out ? out.ascentM : null}
+          previewSleepCount={out && !busy && !previewStale ? out.scenarios.base.sleepCount : null}
         />
       ) : (
         <SettingsForm
@@ -357,9 +389,9 @@ export function App() {
         </p>
       )}
 
-      {route ? (
-        <div className={out ? "workspace has-result" : "workspace"}>
-          {out && (
+      {/* Always the same wrapper, so loading a route never remounts the settings (unapplied Pemula choices survive). */}
+      <div className={["workspace", route && out ? "has-result" : "", pemula ? "pemula" : ""].filter(Boolean).join(" ")}>
+          {route && out && (
             <div className="hasil-hero">
               <ResultSummary
                 out={out}
@@ -370,12 +402,13 @@ export function App() {
                 scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
                 scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
                 confidence={confidence}
-                pemula={ui.mode === "pemula"}
+                pemula={pemula}
+                previewStatus={previewStatus}
               />
             </div>
           )}
           <div className="settings-col">{settingsBlock}</div>
-          {out && (
+          {route && out && (
             <div className="hasil-rest">
               {warnings.rest.length > 0 && (
                 <details>
@@ -397,10 +430,7 @@ export function App() {
               <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
             </div>
           )}
-        </div>
-      ) : (
-        settingsBlock
-      )}
+      </div>
     </main>
   );
 }

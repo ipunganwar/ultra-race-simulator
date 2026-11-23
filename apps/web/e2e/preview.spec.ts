@@ -1,0 +1,239 @@
+import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+
+const GPX = fileURLToPath(new URL("../../../packages/engine/src/__tests__/fixtures/route-checkpoints.gpx", import.meta.url));
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  return errors;
+}
+
+async function openRoute(page: Page): Promise<void> {
+  await page.goto("/"); // fresh browser = Pemula
+  await page.getByTestId("gpx-input").setInputFiles(GPX);
+  await expect(page.getByTestId("result")).toContainText("60.0 km");
+}
+
+const radio = (page: Page, name: string) => page.getByRole("radio", { name, exact: true });
+const settled = (page: Page) => expect(page.getByTestId("preview-computing")).toHaveCount(0);
+
+async function storedApplied(page: Page): Promise<Record<string, unknown> | null> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("urs:ui:v1");
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (typeof parsed !== "object" || parsed === null || !("applied" in parsed)) return null;
+    const applied: unknown = parsed.applied;
+    return typeof applied === "object" && applied !== null ? { ...applied } : null;
+  });
+}
+
+test("Pemula live preview: recomputes without Pakai, shared settings and Lengkap unchanged until Pakai; hero with/without start", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openRoute(page);
+  const panel = page.getByTestId("beginner-panel");
+
+  // No start: big duration + missing-start hint; Konservatif plan line kept.
+  await expect(page.locator(".hero-label")).toContainText("Perkiraan total waktu");
+  await expect(page.getByTestId("finish-eta-missing")).toBeVisible();
+  await expect(page.getByTestId("plan-line")).toContainText("(Konservatif)");
+
+  // Start: big "Finish sekitar <clock>", the total as a smaller line.
+  await page.locator('input[name="startLocal"]').fill("2026-12-01T05:00");
+  await expect(page.locator(".hero-label")).toContainText("Finish sekitar");
+  const eta = page.getByTestId("finish-eta");
+  await expect(eta).toHaveClass(/hero-clock/);
+  await expect(eta).toContainText("Des");
+  await expect(eta).toContainText("Asia/Jakarta");
+  await expect(async () => {
+    const base = (await page.getByTestId("total-base").textContent()) ?? "x";
+    await expect(page.getByTestId("hero-total")).toHaveText(base, { timeout: 500 });
+  }).toPass();
+  await expect(page.getByTestId("plan-line")).toContainText(/Rencanakan finish sekitar .+ \(Konservatif\)/);
+  await expect(page.getByTestId("plan-line")).not.toContainText("Asia/Jakarta");
+  await settled(page);
+  const etaBefore = (await eta.textContent()) ?? "";
+  const totalBefore = (await page.getByTestId("total-base").textContent()) ?? "";
+
+  // Picking Kencang recomputes live (no Pakai) and is labelled with the preview's engine confidence.
+  await panel.getByRole("radio", { name: /^Kencang/ }).check();
+  await expect(page.getByTestId("total-base")).not.toHaveText(totalBefore);
+  await expect(eta).not.toHaveText(etaBefore);
+  await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
+  await expect(page.getByTestId("beginner-status")).toBeEmpty();
+
+  // Lengkap still shows the shared (default) settings and the old result.
+  await radio(page, "Lengkap").check();
+  await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("24");
+  await expect(page.getByTestId("total-base")).toHaveText(totalBefore);
+  await expect(page.getByTestId("result-confidence")).toHaveCount(0);
+  // Back in Pemula the panel starts from the applied choice again (nothing applied yet → default).
+  await radio(page, "Pemula").check();
+  await expect(panel.getByRole("radio", { name: /^Sedang/ })).toBeChecked();
+  await settled(page);
+  await expect(page.getByTestId("total-base")).toHaveText(totalBefore);
+
+  // Pakai: now the shared settings change.
+  await panel.getByRole("radio", { name: /^Kencang/ }).check();
+  await expect(page.getByTestId("total-base")).not.toHaveText(totalBefore);
+  await page.getByTestId("beginner-apply").click();
+  await expect(page.getByTestId("beginner-status")).toContainText("Kencang");
+  await radio(page, "Lengkap").check();
+  await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("26.2");
+  expect(errors).toEqual([]);
+});
+
+test("Pemula layout: two columns with a sticky result at 1280, one column without overflow at 375", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openRoute(page);
+  const settings = page.locator(".settings-col");
+  const hero = page.locator(".hasil-hero");
+  const s = await settings.boundingBox();
+  const h = await hero.boundingBox();
+  expect(s && h).toBeTruthy();
+  if (!s || !h) return;
+  expect(h.x).toBeGreaterThan(s.x + s.width - 1); // result to the right of the inputs
+  expect(Math.abs(h.y - s.y)).toBeLessThan(40); // same row
+  expect(await hero.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
+  // Route facts sit with the inputs.
+  await expect(page.getByTestId("beginner-route-facts")).toContainText(/60(,0)? km · tanjakan \d/);
+
+  // Scroll: the result stays in view.
+  await page.mouse.wheel(0, 600);
+  await expect.poll(async () => (await hero.boundingBox())?.y ?? -1).toBeLessThan(40);
+  await expect.poll(async () => (await hero.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(0);
+
+  await page.setViewportSize({ width: 375, height: 800 });
+  const s2 = await settings.boundingBox();
+  const h2 = await hero.boundingBox();
+  if (!s2 || !h2) throw new Error("layout boxes missing");
+  expect(Math.abs(h2.x - s2.x)).toBeLessThan(2); // stacked
+  // (The route list / arrival tables are wider than 375 already on HEAD; out of scope while desktop comes first.)
+  expect(await page.getByTestId("beginner-panel").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  expect((await page.getByTestId("beginner-panel").boundingBox())?.width ?? 999).toBeLessThanOrEqual(375);
+  expect(await page.getByTestId("result").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("Atur sendiri speed: climb estimate prefilled but not sent, bounds follow flat speed, flat 10 disables climb, errors never crash", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openRoute(page);
+  const panel = page.getByTestId("beginner-panel");
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
+  const flat = panel.getByLabel("Speed datar saat masih segar (km/j)");
+  const climb = panel.getByLabel("Speed di tanjakan (km/j)");
+  const bounds = page.getByTestId("beginner-climb-bounds");
+  const apply = page.getByTestId("beginner-apply");
+
+  await expect(page.getByTestId("beginner-speed")).toContainText("Jangan pakai rata-rata satu ride dari Strava");
+  await expect(flat).toHaveValue("");
+  await expect(flat).toHaveAttribute("placeholder", /^\d+(\.\d)?$/);
+  await expect(climb).toHaveValue(/^\d+(\.\d)?$/);
+  await expect(climb).toHaveAttribute("data-dirty", "false");
+  await expect(page.getByTestId("beginner-climb-hint")).toContainText("Speed di tanjakan sekitar 5%.");
+  await expect(bounds).toHaveText(/^Masuk akal: \d+(,\d)?–\d+(,\d)? km\/j untuk setting kamu\.$/);
+  const climbMin = (await climb.getAttribute("min")) ?? "";
+  expect(Number(climbMin)).toBeGreaterThan(0);
+
+  // Prefill is not sent: Apply stores no climbSpeedKmh.
+  await apply.click();
+  await expect(page.getByTestId("beginner-status")).not.toContainText("tanjakan");
+  expect((await storedApplied(page))?.climbSpeedKmh).toBeUndefined();
+
+  // Bounds and the (untouched) estimate follow the flat speed.
+  const boundsBefore = (await bounds.textContent()) ?? "";
+  const estimateBefore = await climb.inputValue();
+  await flat.fill("30");
+  await expect(bounds).not.toHaveText(boundsBefore);
+  await expect(climb).not.toHaveValue(estimateBefore);
+  await expect(climb).toHaveAttribute("data-dirty", "false");
+
+  // Flat 10: no sensible climb speed → field disabled with the engine's reason.
+  await flat.fill("10");
+  await expect(climb).toBeDisabled();
+  await expect(page.getByTestId("beginner-climb-hint")).not.toContainText("Masuk akal");
+  await expect(page.getByTestId("beginner-climb-hint")).not.toBeEmpty();
+
+  // Invalid flat: engine message, linked, preview marked stale, no crash.
+  await flat.fill("60");
+  const flatErr = page.getByTestId("beginner-flat-error");
+  await expect(flatErr).toContainText("50");
+  await expect(flat).toHaveAttribute("aria-invalid", "true");
+  await expect(flat).toHaveAttribute("aria-describedby", new RegExp((await flatErr.getAttribute("id")) ?? "missing"));
+  await expect(page.getByTestId("preview-stale")).toHaveText(/Perbaiki isian untuk memperbarui hasil/);
+  await expect(page.locator(".hero.stale")).toHaveCount(1);
+  await expect(apply).toBeDisabled();
+  await expect(page.getByTestId("total-base")).toHaveText(/\d/); // last valid numbers stay
+
+  // Valid flat again; an edited climb is sent; a climb outside the engine schema shows its message.
+  await flat.fill("27");
+  await expect(flatErr).toHaveCount(0);
+  await expect(page.getByTestId("preview-stale")).toHaveCount(0);
+  await expect(climb).toBeEnabled();
+  await climb.fill("40");
+  await expect(climb).toHaveAttribute("data-dirty", "true");
+  await expect(page.getByTestId("beginner-climb-error")).toContainText("30");
+  await expect(apply).toBeDisabled();
+  await climb.fill("10");
+  await expect(page.getByTestId("beginner-climb-error")).toHaveCount(0);
+  await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
+  await apply.click();
+  await expect(page.getByTestId("beginner-status")).toContainText("tanjakan 10 km/j");
+  const stored = await storedApplied(page);
+  expect(stored?.climbSpeedKmh).toBe(10);
+  expect(stored?.flatSpeedKmh).toBe(27);
+
+  // Persisted after reload; the edited climb stays edited.
+  await page.reload();
+  await expect(panel.getByLabel("Speed di tanjakan (km/j)")).toHaveValue("10");
+  await expect(panel.getByLabel("Speed di tanjakan (km/j)")).toHaveAttribute("data-dirty", "true");
+  await expect(panel.getByLabel("Speed datar saat masih segar (km/j)")).toHaveValue("27");
+  expect(errors).toEqual([]);
+});
+
+test("Istirahat total: disabled without a route, converts to the stop rate with one; sleep-count hint from the preview", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  const panel = page.getByTestId("beginner-panel");
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
+  const total = panel.getByLabel("Istirahat total (jam)");
+  await expect(total).toBeDisabled();
+  await expect(page.getByTestId("beginner-rest-total")).toContainText("Buka rute dulu");
+  // Its own item, not inside the sleep fieldset.
+  await expect(page.getByTestId("beginner-sleep").getByLabel("Istirahat total (jam)")).toHaveCount(0);
+
+  await page.getByTestId("gpx-input").setInputFiles(GPX);
+  await expect(page.getByTestId("result")).toContainText("60.0 km");
+  await expect(total).toBeEnabled();
+  await expect(total).toHaveValue(/^\d+(\.\d)?$/); // hours from the preset's stop rate
+
+  // 2 h over 60 km = 200 min / 100 km (engine helper), stored as the rate.
+  await total.fill("2");
+  await page.getByTestId("beginner-apply").click();
+  await expect(page.getByTestId("beginner-status")).toContainText("stop");
+  expect((await storedApplied(page))?.stopMinPer100Km).toBe(200);
+
+  // Too many hours for this route: engine message, no crash.
+  await total.fill("100");
+  await expect(page.getByTestId("beginner-rest-error")).not.toBeEmpty();
+  await expect(page.getByTestId("beginner-apply")).toBeDisabled();
+  await total.fill("2");
+  await expect(page.getByTestId("beginner-rest-error")).toHaveCount(0);
+
+  // Sleep-count hint: none while the preview has no sleep (60 km in daylight)…
+  await settled(page);
+  const count = page.getByTestId("beginner-sleep-count");
+  await expect(count).toHaveCount(0);
+  // …and "sekitar N kali" once the slow evening ride passes the engine's night window (≥ 6 h riding, from 23:00): slow, heavy, evening start.
+  await page.locator('input[name="startLocal"]').fill("2026-12-01T18:00");
+  await panel.getByLabel(/Berat badan/).fill("150");
+  await panel.getByLabel("Speed datar saat masih segar (km/j)").fill("10");
+  await panel.getByLabel("Tidur per malam (jam)").fill("2");
+  await expect(count).toHaveText(/^sekitar \d+ kali tidur di rute ini\.$/);
+  const n = Number(((await count.textContent()) ?? "").replace(/\D/g, ""));
+  await settled(page);
+  await expect(page.getByTestId("result")).toContainText(`${n}×`);
+  expect(errors).toEqual([]);
+});

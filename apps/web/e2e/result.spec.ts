@@ -28,7 +28,15 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
 
   // Range bar has a readable name with all three numbers.
   const track = page.getByTestId("range").getByRole("img");
-  await expect(track).toHaveAttribute("aria-label", new RegExp(`Paling cepat ${DUR}, perkiraan utama ${DUR}, paling lambat ${DUR}`));
+  await expect(track).toHaveAttribute("aria-label", new RegExp(`^Skala dari 0 sampai ${DUR}\\. Paling cepat ${DUR}, perkiraan utama ${DUR}, paling lambat ${DUR}`));
+  // Scale starts at 0: the band starts after the left edge (at Optimistis) and ends at the right edge (Konservatif).
+  const band = await page.getByTestId("range").locator(".range-band").evaluate((el) => {
+    const t = el.parentElement?.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return t ? { left: b.left - t.left, right: t.right - b.right } : null;
+  });
+  expect(band?.left ?? 0).toBeGreaterThan(0);
+  expect(Math.abs(band?.right ?? 99)).toBeLessThan(1);
 
   // Copy from UI/UX: hero label and the base scenario is called "Perkiraan".
   await expect(page.locator(".hero-label")).toContainText("Perkiraan total waktu");
@@ -125,7 +133,7 @@ test("Pemula plan line: conservative duration without start, conservative finish
 
   // No start: Konservatif duration + the existing missing-start hint; inside the hero live region.
   const consTotal = (await page.getByTestId("total-conservative").textContent()) ?? "";
-  await expect(plan).toContainText(`Rencanakan waktu tempuh sekitar ${consTotal}, skenario Konservatif`);
+  await expect(plan).toContainText(`Rencanakan waktu tempuh sekitar ${consTotal} (Konservatif)`);
   await expect(page.getByTestId("finish-eta-missing")).toBeVisible();
   await expect(plan).toContainText("Waktu stop dan tidur bisa beda jauh antar ride, siapin cadangan.");
   await expect(page.locator('.hero [aria-live="polite"]').getByTestId("plan-line")).toBeVisible();
@@ -134,8 +142,11 @@ test("Pemula plan line: conservative duration without start, conservative finish
 
   // Start set: the conservative finish clock (same as the Konservatif card) with the zone label.
   await page.locator('input[name="startLocal"]').fill("2026-12-01T05:00");
-  const consFinish = ((await page.getByTestId("finish-conservative").textContent()) ?? "").replace(/^Finish\s*/, "");
-  await expect(plan).toContainText(`Rencanakan finish sekitar ${consFinish} Asia/Jakarta, skenario Konservatif`);
+  // The live preview recomputes after the start changes: compare once both have settled on the same run.
+  await expect(async () => {
+    const consFinish = ((await page.getByTestId("finish-conservative").textContent()) ?? "").replace(/^Finish\s*/, "");
+    await expect(plan).toContainText(`Rencanakan finish sekitar ${consFinish} (Konservatif)`, { timeout: 500 });
+  }).toPass();
 
   // Accent contrast ≥ 4.5:1 in light and dark.
   for (const colorScheme of ["light", "dark"] as const) {

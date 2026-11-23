@@ -19,11 +19,13 @@ interface Props {
   confidence: PresetMeta["confidence"] | null;
   /** Pemula mode: add the plan line (conservative finish) under the total. Lengkap stays as it is. */
   pemula: boolean;
+  /** Pemula live preview state: recomputing, or out of date because an input is invalid (null = current). */
+  previewStatus?: "computing" | "stale" | null;
 }
 
 const pct = (part: number, whole: number): number => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
 
-export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula }: Props) {
+export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula, previewStatus = null }: Props) {
   const ids = useId();
   const tz = zoneOf(timeZone);
   const base = out.scenarios.base;
@@ -33,9 +35,12 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
   const when = startLocal ? makeWhen(startLocal, timeZone) : null;
   const finishOf = (k: ScenarioName): string | null => (when ? when(out.scenarios[k].totalTimeS) : null);
   const finish = finishOf("base");
-  // Range bar: optimistic … conservative, base marker in between.
-  const span = cons.totalTimeS - opt.totalTimeS;
-  const basePos = span > 0 ? pct(base.totalTimeS - opt.totalTimeS, span) : 50;
+  // Range bar on a scale from 0 to the Konservatif total: the band (Optimistis → Konservatif) shows how wide the
+  // uncertainty is relative to the whole ride; the marker sits at Perkiraan.
+  const bandStart = pct(opt.totalTimeS, cons.totalTimeS);
+  const basePos = pct(base.totalTimeS, cons.totalTimeS);
+  // Pemula with a start time: the finish clock is the headline, the duration a smaller line.
+  const clockHero = pemula && finish !== null;
   // Stacked bars share one scale so the three scenarios compare visually.
   const longest = Math.max(...SCENARIOS.map((k) => out.scenarios[k].totalTimeS));
   const hasStop = SCENARIOS.some((k) => out.scenarios[k].stopTimeS > 0);
@@ -48,16 +53,39 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
         {(out.distanceM / 1000).toFixed(1)} km · tanjakan {Math.round(out.ascentM)} m · rata-rata {base.avgMovingSpeedKmh.toFixed(1)} km/j saat gowes
       </p>
 
-      <div className="hero">
+      <div className={previewStatus === "stale" ? "hero stale" : "hero"}>
+        <div role="status" className="preview-status">
+          {previewStatus === "stale" && (
+            <p className="preview-stale" data-testid="preview-stale">
+              Perbaiki isian untuk memperbarui hasil. Angka di bawah dari pilihan terakhir yang valid.
+            </p>
+          )}
+          {previewStatus === "computing" && (
+            <p className="muted" data-testid="preview-computing">
+              Menghitung ulang…
+            </p>
+          )}
+        </div>
         <p className="hero-label">
-          <span>Perkiraan total waktu</span>
+          <span>{clockHero ? "Finish sekitar" : "Perkiraan total waktu"}</span>
           {confidence && <ConfidenceBadge confidence={confidence} hintId={`${ids}-rough`} testId="result-confidence" />}
         </p>
         <div className="hero-summary" aria-live="polite" aria-atomic="true">
-          <p className="hero-time" data-testid="hero-total">
-            {fmtDuration(base.totalTimeS)}
-          </p>
-          {finish ? (
+          {clockHero ? (
+            <>
+              <p className="hero-time hero-clock" data-testid="finish-eta">
+                <b>{finish}</b> <span className="hero-zone">{tz}</span>
+              </p>
+              <p className="hero-sub">
+                Total waktu <b data-testid="hero-total">{fmtDuration(base.totalTimeS)}</b> (skenario {SCENARIO_LABELS.base})
+              </p>
+            </>
+          ) : (
+            <p className="hero-time" data-testid="hero-total">
+              {fmtDuration(base.totalTimeS)}
+            </p>
+          )}
+          {clockHero ? null : finish ? (
             <p className="hero-finish" data-testid="finish-eta">
               Finish sekitar <b>{finish}</b> <span className="muted">({tz})</span>
             </p>
@@ -71,11 +99,11 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
               <p className="plan-main">
                 {finishOf("conservative") ? (
                   <>
-                    Rencanakan finish sekitar <b>{finishOf("conservative")}</b> {tz}, skenario {SCENARIO_LABELS.conservative}
+                    Rencanakan finish sekitar <b>{finishOf("conservative")}</b> ({SCENARIO_LABELS.conservative})
                   </>
                 ) : (
                   <>
-                    Rencanakan waktu tempuh sekitar <b>{fmtDuration(cons.totalTimeS)}</b>, skenario {SCENARIO_LABELS.conservative}
+                    Rencanakan waktu tempuh sekitar <b>{fmtDuration(cons.totalTimeS)}</b> ({SCENARIO_LABELS.conservative})
                   </>
                 )}
               </p>
@@ -98,16 +126,17 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
       </div>
 
       <figure className="range" data-testid="range">
-        <figcaption className="muted">Rentang perkiraan</figcaption>
+        <figcaption className="muted">Rentang perkiraan (skala dari 0 sampai {SCENARIO_LABELS.conservative.toLowerCase()})</figcaption>
         <div
           className="range-track"
           role="img"
           aria-label={
+            `Skala dari 0 sampai ${fmtDuration(cons.totalTimeS)}. ` +
             `Paling cepat ${fmtDuration(opt.totalTimeS)}, perkiraan utama ${fmtDuration(base.totalTimeS)}, paling lambat ${fmtDuration(cons.totalTimeS)}` +
             (when ? `. Finish antara ${finishOf("optimistic") ?? ""} dan ${finishOf("conservative") ?? ""}` : "")
           }
         >
-          <span className="range-band" />
+          <span className="range-band" style={{ left: `${bandStart}%` }} />
           <span className="range-marker" style={{ left: `${basePos}%` }} />
         </div>
         <div className="range-ends" aria-hidden="true">

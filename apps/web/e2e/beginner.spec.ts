@@ -84,7 +84,11 @@ test("beginner mode: 4 questions, engine confidence label, preset keeps the rout
   await radio("Pemula").check();
   await page.getByTestId("beginner-apply").click();
   expect(dialogs).toHaveLength(1);
-  await expect(page.getByTestId("result-confidence")).toHaveCount(0);
+  // Pemula always shows the preview of the preset (with its engine confidence); the shared settings keep the hand edit.
+  await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
+  await radio("Lengkap").check();
+  await expect(page.locator('input[name="flatSpeedKmh"]')).toHaveValue("20");
+  await radio("Pemula").check();
 
   acceptDialog = true;
   await page.getByTestId("beginner-apply").click();
@@ -170,83 +174,59 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   await chip("Sampai pagi").check();
   await expect(page.getByTestId("beginner-confidence")).toHaveText("dikalibrasi");
 
-  // Atur sendiri from "Sampai pagi" (tidur malam): stop prefilled from the engine; sleep left empty because
-  // "until morning" has no fixed length. No message on open; pressing Apply reveals it and focuses the field.
+  // Atur sendiri from "Sampai pagi" (tidur malam): every field is optional (empty = preset). The sleep field stays
+  // empty because "until morning" has no fixed length; no message on open.
   await chip("Atur sendiri").check();
-  const stop = panel.getByLabel("Stop pendek (menit per 100 km)");
-  const hours = panel.getByLabel("Tidur (jam)");
-  await expect(stop).toHaveValue(/^\d+(\.\d+)?$/);
+  const hours = panel.getByLabel("Tidur per malam (jam)");
   await expect(hours).toHaveValue("");
+  await expect(page.getByTestId("beginner-sleep-hint")).toContainText("Kosong = ikut preset.");
   await expect(page.getByTestId("beginner-sleep-error")).toHaveCount(0);
   await expect(hours).not.toHaveAttribute("aria-invalid", "true");
   await expect(apply).toBeEnabled();
-  const statusBefore = (await page.getByTestId("beginner-status").textContent()) ?? "";
-  await apply.click();
-  await expect(page.getByTestId("beginner-sleep-error")).toHaveText("Isi lama tidur dulu.");
-  await expect(hours).toBeFocused();
-  await expect(hours).toHaveAttribute("aria-invalid", "true");
-  await expect(apply).toBeDisabled();
-  await expect(page.getByTestId("beginner-status")).toHaveText(statusBefore); // nothing was applied
 
-  // From a chip, Atur sendiri keeps that chip's hours (no message).
+  // From a chip, Atur sendiri keeps that chip's hours.
   await chip("3 jam").check();
   await hours.waitFor({ state: "detached" });
   await chip("Atur sendiri").check();
   await expect(hours).toHaveValue("3");
-  await expect(page.getByTestId("beginner-sleep-error")).toHaveCount(0);
-  await expect(stop).toHaveAttribute("min", "0");
-  await expect(stop).toHaveAttribute("max", "600");
   await expect(hours).toHaveAttribute("min", "0.5");
   await expect(hours).toHaveAttribute("max", "10");
   await expect(hours).toHaveAttribute("step", "0.5");
-  await expect(stop).toHaveValue(/^\d+(\.\d+)?$/);
-  await expect(hours).toHaveValue(/^\d+(\.\d+)?$/);
   await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
+
+  // Empty never becomes 0: it means "preset" and is accepted.
+  await hours.fill("");
+  await expect(page.getByTestId("beginner-sleep-error")).toHaveCount(0);
   await expect(apply).toBeEnabled();
 
-  // Empty stop must not become 0 ("never stops"): Apply blocked with a visible, linked reason.
-  await stop.fill("");
-  const stopErr = page.getByTestId("beginner-stop-error");
-  await expect(stopErr).toHaveText("Isi stop pendek dulu.");
-  await expect(stop).toHaveAttribute("aria-invalid", "true");
-  await expect(stop).toHaveAttribute("aria-describedby", (await stopErr.getAttribute("id")) ?? "missing");
+  // Out of range / off-step: engine schema message, linked, Apply blocked with a visible reason (no crash).
+  await hours.fill("2.25");
+  const sleepErr = page.getByTestId("beginner-sleep-error");
+  await expect(sleepErr).toContainText("kelipatan 0,5 jam");
+  await hours.fill("11");
+  await expect(sleepErr).toContainText("0,5 jam dan 10 jam");
+  await expect(hours).toHaveAttribute("aria-invalid", "true");
+  await expect(hours).toHaveAttribute("aria-describedby", new RegExp((await sleepErr.getAttribute("id")) ?? "missing"));
   await expect(apply).toBeDisabled();
   const why = page.getByTestId("beginner-apply-reason");
   await expect(why).toHaveText("Perbaiki isian Atur sendiri dulu.");
   await expect(apply).toHaveAttribute("aria-describedby", (await why.getAttribute("id")) ?? "missing");
-  await expect(page.getByTestId("beginner-preview")).toHaveCount(0);
 
-  // Out of range and off-step are rejected too (engine schemas, safeParse; no crash).
-  await stop.fill("601");
-  await expect(stopErr).toContainText("antara 0 dan 600");
-  await stop.fill("90");
-  await expect(stopErr).toHaveCount(0);
-  await hours.fill("");
-  await expect(page.getByTestId("beginner-sleep-error")).toHaveText("Isi lama tidur dulu.");
-  await expect(apply).toBeDisabled();
-  await hours.fill("2.25");
-  await expect(page.getByTestId("beginner-sleep-error")).toContainText("kelipatan 0,5 jam");
-  await hours.fill("11");
-  await expect(page.getByTestId("beginner-sleep-error")).toContainText("0,5 jam dan 10 jam");
-  await expect(apply).toBeDisabled();
-
-  // Valid manual values: hint for ≤ 3 h is linked to the hours field, apply works, badge is "perkiraan kasar".
+  // Valid: the ≤ 3 h hint is linked to the field, apply works, badge stays "perkiraan kasar".
   await hours.fill("2");
-  await expect(page.getByTestId("beginner-sleep-error")).toHaveCount(0);
+  await expect(sleepErr).toHaveCount(0);
   const shortHint = page.getByTestId("beginner-short-sleep");
-  await expect(hours).toHaveAttribute("aria-describedby", (await shortHint.getAttribute("id")) ?? "missing");
+  await expect(hours).toHaveAttribute("aria-describedby", new RegExp((await shortHint.getAttribute("id")) ?? "missing"));
   await expect(apply).toBeEnabled();
   await apply.click();
-  await expect(page.getByTestId("beginner-status")).toContainText("tidur 2 jam, stop 90 mnt/100 km");
+  await expect(page.getByTestId("beginner-status")).toContainText("tidur 2 jam");
   await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
 
-  // Persisted: the manual values come back after reload.
+  // Persisted: the manual value comes back after reload.
   await page.reload();
   await expect(chip("Atur sendiri")).toBeChecked();
-  await expect(panel.getByLabel("Stop pendek (menit per 100 km)")).toHaveValue("90");
-  await expect(panel.getByLabel("Tidur (jam)")).toHaveValue("2");
+  await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveValue("2");
   await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
-
   expect(consoleErrors).toEqual([]);
 });
 
