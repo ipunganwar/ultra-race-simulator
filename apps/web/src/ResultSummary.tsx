@@ -119,7 +119,7 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
         {hasStop && (
           <>
             {" "}
-            <span className="dot stop" /> berhenti
+            <span className="dot stop" /> stop pendek
           </>
         )}
         {hasSleep && (
@@ -137,12 +137,12 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
             Skenario <b>{SCENARIO_LABELS.base}</b> memakai pengaturan kamu apa adanya. Inilah angka besar di atas.
           </li>
           <li>
-            <b>{SCENARIO_LABELS.optimistic}</b>: tenaga {scenarioPowerPct}% lebih kuat, dan waktu berhenti serta tidur {scenarioStopPct}% lebih singkat.
+            <b>{SCENARIO_LABELS.optimistic}</b>: tenaga {scenarioPowerPct}% lebih kuat, dan waktu stop pendek serta tidur {scenarioStopPct}% lebih singkat.
           </li>
           <li>
-            <b>{SCENARIO_LABELS.conservative}</b>: tenaga {scenarioPowerPct}% lebih lemah, dan waktu berhenti serta tidur {scenarioStopPct}% lebih lama.
+            <b>{SCENARIO_LABELS.conservative}</b>: tenaga {scenarioPowerPct}% lebih lemah, dan waktu stop pendek serta tidur {scenarioStopPct}% lebih lama.
           </li>
-          <li>Total = gowes + berhenti + tidur. Gowes malam sudah termasuk di waktu gowes, bukan tambahan.</li>
+          <li>Total = gowes + stop pendek + tidur. Gowes malam sudah termasuk di waktu gowes, bukan tambahan.</li>
           <li>Rentang ini gambaran "kalau lancar" sampai "kalau berat", bukan jaminan. Cuaca, jalan, dan kondisi badan tetap bisa bikin beda.</li>
         </ul>
       </details>
@@ -192,7 +192,9 @@ function ScenarioCard({ name, s, longest, finish }: { name: ScenarioName; s: Run
         </div>
         {s.stopTimeS > 0 && (
           <div>
-            <dt>Berhenti</dt>
+            <dt>
+              Stop pendek <small className="muted">(di luar tidur)</small>
+            </dt>
             <dd>{fmtDuration(s.stopTimeS)}</dd>
           </div>
         )}

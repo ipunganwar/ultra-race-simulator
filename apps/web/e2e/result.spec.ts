@@ -38,6 +38,10 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   // Indonesian labels only; old English column names gone.
   await expect(page.getByTestId("scenarios")).not.toContainText("Moving");
   await expect(page.getByTestId("scenario-base")).toContainText("Gowes");
+  // Short stops are named apart from sleep.
+  await expect(page.getByTestId("scenario-base")).toContainText("Stop pendek (di luar tidur)");
+  await expect(page.locator(".legend")).toContainText("stop pendek");
+  await expect(page.getByTestId("scenarios")).not.toContainText("Berhenti");
 
   // Sleep off → the sleep part is hidden instead of "0j 00m (0×)".
   await page.locator('select[name="sleepMode"]').selectOption("none");
@@ -62,6 +66,7 @@ test("result summary: finish ETA, range bar, zero parts hidden, plain-language m
   await expect(method).toContainText("5% lebih kuat");
   await expect(method).toContainText("25% lebih singkat");
   await expect(method).toContainText("sudah termasuk di waktu gowes");
+  await expect(method).toContainText("Total = gowes + stop pendek + tidur");
 
   // 375px: the result section itself never scrolls sideways.
   const overflow = await result.evaluate((el) => el.scrollWidth - el.clientWidth);
