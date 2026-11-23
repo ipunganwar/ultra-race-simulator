@@ -27,6 +27,9 @@ export interface RouteSegment {
 
 export interface Route {
   distanceM: number;
+  /** Final point of the route (segments only carry their start positions). */
+  endLat?: number;
+  endLon?: number;
   ascentM: number;
   descentM: number;
   segments: RouteSegment[];
@@ -155,5 +158,11 @@ export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Rout
     const gradePct = Math.max(-opts.maxAbsGradePct, Math.min(opts.maxAbsGradePct, raw));
     segments.push({ startM, endM, lat: rsLat[i] ?? 0, lon: rsLon[i] ?? 0, eleM: e0, gradePct });
   }
-  return { distanceM: total, ascentM, descentM, segments, warnings };
+  const lastPt = points[points.length - 1];
+  const route: Route = { distanceM: total, ascentM, descentM, segments, warnings };
+  if (lastPt) {
+    route.endLat = lastPt.lat;
+    route.endLon = lastPt.lon;
+  }
+  return route;
 }

@@ -33,6 +33,25 @@ export const RiderSchema = z.object({
 export type RiderInput = z.input<typeof RiderSchema>;
 export type Rider = z.output<typeof RiderSchema>;
 
+export const CheckpointSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(80),
+  distM: z.number().min(0),
+  /** Planned stop at this checkpoint, minutes. Counts toward the short-stop allowance (see simulate.ts). */
+  stopMin: z.number().min(0).max(1440).default(0),
+  /** Planned sleep here, minutes (used when sleepMode is "planned" or "both"). */
+  sleepMin: z.number().min(0).max(1440).default(0),
+  /** Cutoff as seconds after start (clock cutoffs are converted by the planner). */
+  cutoffElapsedS: z.number().min(0).optional(),
+});
+export type CheckpointInput = z.input<typeof CheckpointSchema>;
+export type Checkpoint = z.output<typeof CheckpointSchema>;
+
+export const PlannedSleepSchema = z.object({
+  distM: z.number().min(0),
+  durationMin: z.number().min(1).max(1440),
+});
+
 export const StrategySchema = z.object({
   /** Short stops (resupply, toilet, mechanicals), minutes per 100 km. Placeholder. */
   stopMinPer100Km: z.number().min(0).max(240).default(20),
@@ -47,6 +66,22 @@ export const StrategySchema = z.object({
   scenarioStopPct: z.number().min(0).max(100).default(25),
   /** Air density override, kg/m³. If omitted, derived from altitude (ISA). */
   rho: z.number().min(0.5).max(1.5).optional(),
+  /**
+   * Sleep mode: "interval" = every sleepAfterRidingHours; "planned" = at plannedSleeps + checkpoint sleepMin;
+   * "both" = planned sleeps, plus interval sleep if riding that long since the last sleep; "none".
+   */
+  sleepMode: z.enum(["interval", "planned", "both", "none"]).default("interval"),
+  plannedSleeps: z.array(PlannedSleepSchema).default([]),
+  checkpoints: z.array(CheckpointSchema).default([]),
+  /** Start instant (UTC epoch ms). Needed for night riding; without it night effects are off. */
+  startEpochMs: z.number().optional(),
+  nightEnabled: z.boolean().default(true),
+  /** Power multiplier while it's dark. PLACEHOLDER. */
+  nightPowerFactor: z.number().min(0.5).max(1).default(0.9),
+  /** Speed cap while it's dark (mainly descents), km/h. PLACEHOLDER. */
+  nightMaxSpeedKmh: z.number().min(10).max(120).default(45),
+  /** Arrivals with less slack than this before a cutoff are flagged "tight". */
+  cutoffMarginMin: z.number().min(0).max(600).default(60),
 });
 export type StrategyInput = z.input<typeof StrategySchema>;
 export type Strategy = z.output<typeof StrategySchema>;

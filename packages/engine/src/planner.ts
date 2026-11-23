@@ -1,6 +1,35 @@
 import { z } from "zod";
 import { RHO_SEA_LEVEL, powerForSpeedW } from "./physics";
-import type { RiderInput, StrategyInput } from "./schemas";
+import type { CheckpointInput, RiderInput, StrategyInput } from "./schemas";
+
+const LOCAL_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+export const CheckpointSettingSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1, "Nama wajib diisi").max(80),
+    km: z.number().min(0),
+    stopMin: z.number().min(0).max(1440).default(0),
+    /** Sleep here (used when sleep mode is "planned" or "both"). */
+    sleepMin: z.number().min(0).max(1440).default(0),
+    cutoffKind: z.enum(["none", "elapsed", "clock"]).default("none"),
+    /** Hours after start. */
+    cutoffElapsedH: z.number().min(0).max(1000).optional(),
+    /** Local `YYYY-MM-DDTHH:mm`, same time zone as the start time. */
+    cutoffLocal: z.string().regex(LOCAL_DT, "Format harus YYYY-MM-DDTHH:mm").optional(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.cutoffKind === "elapsed" && c.cutoffElapsedH === undefined)
+      ctx.addIssue({ code: "custom", path: ["cutoffElapsedH"], message: "Isi cutoff (jam sejak start)" });
+    if (c.cutoffKind === "clock" && c.cutoffLocal === undefined)
+      ctx.addIssue({ code: "custom", path: ["cutoffLocal"], message: "Isi jam cutoff" });
+  });
+export type CheckpointSetting = z.output<typeof CheckpointSettingSchema>;
+
+export const PlannedSleepSettingSchema = z.object({
+  km: z.number().min(0),
+  durationMin: z.number().min(1).max(1440),
+});
 
 /**
  * User-facing planner settings (what the web form edits and what gets persisted/exported).
@@ -26,6 +55,17 @@ export const PlannerSettingsSchema = z.object({
   sleepAfterRidingHours: z.number().min(0).max(72).default(18),
   sleepDurationMin: z.number().min(0).max(720).default(90),
   maxSpeedKmh: z.number().min(10).max(120).default(60),
+  sleepMode: z.enum(["interval", "planned", "both", "none"]).default("interval"),
+  plannedSleeps: z.array(PlannedSleepSettingSchema).default([]),
+  /** Route-specific; stored with the settings for now. */
+  checkpoints: z.array(CheckpointSettingSchema).default([]),
+  nightEnabled: z.boolean().default(true),
+  /** Power while dark, % of normal. PLACEHOLDER. */
+  nightPowerPct: z.number().min(50).max(100).default(90),
+  /** Speed cap while dark, km/h. PLACEHOLDER. */
+  nightMaxSpeedKmh: z.number().min(10).max(120).default(45),
+  /** Flag arrivals with less slack than this before a cutoff. */
+  cutoffMarginMin: z.number().min(0).max(600).default(60),
   /** Local start date/time as `YYYY-MM-DDTHH:mm` (HTML datetime-local). Empty = not set. */
   startLocal: z
     .string()
@@ -51,8 +91,47 @@ export function basePowerFromSettings(s: PlannerSettings): number {
   });
 }
 
-/** Map validated planner settings to engine inputs. */
-export function toSimulationInputs(s: PlannerSettings): { rider: RiderInput; strategy: StrategyInput } {
+/** Converts a local `YYYY-MM-DDTHH:mm` to epoch ms. Default: the host's time zone (browser = user's zone). */
+export type ParseLocal = (local: string) => number;
+export const parseLocalHostTz: ParseLocal = (local) => new Date(local).getTime();
+
+/** Map validated planner settings to engine inputs. Clock cutoffs become "seconds after start". */
+export function toSimulationInputs(
+  s: PlannerSettings,
+  parseLocal: ParseLocal = parseLocalHostTz,
+): { rider: RiderInput; strategy: StrategyInput; warnings: string[] } {
+  const warnings: string[] = [];
+  const startMs = s.startLocal ? parseLocal(s.startLocal) : NaN;
+  const hasStart = Number.isFinite(startMs);
+
+  const checkpoints: CheckpointInput[] = s.checkpoints.map((c) => {
+    const cp: CheckpointInput = { id: c.id, name: c.name, distM: c.km * 1000, stopMin: c.stopMin, sleepMin: c.sleepMin };
+    if (c.cutoffKind === "elapsed" && c.cutoffElapsedH !== undefined) cp.cutoffElapsedS = c.cutoffElapsedH * 3600;
+    if (c.cutoffKind === "clock" && c.cutoffLocal !== undefined) {
+      if (!hasStart) warnings.push(`Cutoff jam di "${c.name}" diabaikan: waktu start belum diisi.`);
+      else {
+        const sec = (parseLocal(c.cutoffLocal) - startMs) / 1000;
+        if (sec < 0) warnings.push(`Cutoff "${c.name}" lebih awal dari start; diabaikan.`);
+        else cp.cutoffElapsedS = sec;
+      }
+    }
+    return cp;
+  });
+
+  const strategy: StrategyInput = {
+    stopMinPer100Km: s.stopMinPer100Km,
+    sleepAfterRidingHours: s.sleepAfterRidingHours,
+    sleepDurationMin: s.sleepDurationMin,
+    sleepMode: s.sleepMode,
+    plannedSleeps: s.plannedSleeps.map((p) => ({ distM: p.km * 1000, durationMin: p.durationMin })),
+    checkpoints,
+    nightEnabled: s.nightEnabled,
+    nightPowerFactor: s.nightPowerPct / 100,
+    nightMaxSpeedKmh: s.nightMaxSpeedKmh,
+    cutoffMarginMin: s.cutoffMarginMin,
+  };
+  if (hasStart) strategy.startEpochMs = startMs;
+
   return {
     rider: {
       massKg: s.riderMassKg + s.bikeGearMassKg,
@@ -62,10 +141,7 @@ export function toSimulationInputs(s: PlannerSettings): { rider: RiderInput; str
       maxSpeedKmh: s.maxSpeedKmh,
       fatigueDecayPctPerHour: s.fatigueDecayPctPerHour,
     },
-    strategy: {
-      stopMinPer100Km: s.stopMinPer100Km,
-      sleepAfterRidingHours: s.sleepAfterRidingHours,
-      sleepDurationMin: s.sleepDurationMin,
-    },
+    strategy,
+    warnings,
   };
 }

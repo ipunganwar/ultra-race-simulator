@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json",
     "backtest": "tsx scripts/backtest.ts",
-    "fixture:ride": "tsx scripts/make-ride-fixture.ts"
+    "fixture:ride": "tsx scripts/make-ride-fixture.ts",
+    "fixture:route": "tsx scripts/make-route-fixture.ts"
   },
   "dependencies": {
     "txml": "^6.0.3",
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "suncalc": "^2.1.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"

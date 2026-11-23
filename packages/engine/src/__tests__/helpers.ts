@@ -82,3 +82,33 @@ export const cleanHillyProfile = (d: number): number => {
   if (d <= 20_000) return (d - 10_000) * 0.05;
   return Math.max(0, 500 - (d - 20_000) * 0.05);
 };
+
+/**
+ * 60 km route heading north from Jakarta-ish coordinates with rolling hills and waypoints:
+ * CP1 at 20 km (30 m off-route), CP2 at 45 km, "Finish" at the end, and "Jauh" ~50 km away (should be skipped).
+ */
+export function routeCheckpointsGpx(): string {
+  const lat0 = -6.2;
+  const lon0 = 106.8;
+  const latAt = (d: number): number => lat0 + d / M_PER_DEG_LAT;
+  const pts: string[] = [];
+  for (let d = 0; d <= 60_000; d += 100) {
+    const ele = 100 + 40 * Math.sin(d / 4000);
+    pts.push(`<trkpt lat="${latAt(d).toFixed(7)}" lon="${lon0}"><ele>${ele.toFixed(1)}</ele></trkpt>`);
+  }
+  const lonOffset = (m: number): number => m / (M_PER_DEG_LAT * Math.cos(lat0 * (Math.PI / 180)));
+  const wpt = (lat: number, lon: number, name: string): string =>
+    `<wpt lat="${lat.toFixed(7)}" lon="${lon.toFixed(7)}"><name>${name}</name></wpt>`;
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<gpx version="1.1" creator="urs-fixture" xmlns="http://www.topografix.com/GPX/1/1">`,
+    `<metadata><name>Route Checkpoints 60K</name></metadata>`,
+    wpt(latAt(45_000), lon0, "CP2 Puncak"),
+    wpt(latAt(20_000), lon0 + lonOffset(30), "CP1 Bogor"),
+    wpt(latAt(60_000), lon0, "Finish"),
+    wpt(lat0, lon0 + lonOffset(50_000), "Jauh"),
+    `<trk><name>Route Checkpoints 60K</name><trkseg>`,
+    pts.join("\n"),
+    `</trkseg></trk></gpx>`,
+  ].join("\n");
+}
