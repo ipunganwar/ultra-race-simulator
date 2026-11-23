@@ -1,0 +1,149 @@
+import { z } from "zod";
+import { haversineM } from "./geo";
+import type { GpxPoint } from "./gpx";
+import { buildRoute } from "./route";
+import { simulate } from "./simulate";
+
+export interface RideAnalysis {
+  distanceM: number;
+  elapsedTimeS: number;
+  /** Sum of intervals where speed ≥ minMovingSpeedKmh. */
+  movingTimeS: number;
+  /** Time-weighted average power over moving time (zeros included). Undefined if no power data. */
+  avgPowerW?: number;
+  /** Normalized Power (30 s rolling average, 4th-power mean) over moving time. */
+  normalizedPowerW?: number;
+  /** Share of moving time that had a power reading, 0–1. */
+  powerCoverage: number;
+}
+
+export interface AnalyzeOptions {
+  /** Below this speed an interval counts as stopped. Placeholder threshold. */
+  minMovingSpeedKmh?: number;
+}
+
+/** Derive actual moving time and power stats from a recorded ride (points need timestamps). */
+export function analyzeRide(points: GpxPoint[], options: AnalyzeOptions = {}): RideAnalysis {
+  const minMs = (options.minMovingSpeedKmh ?? 3) / 3.6;
+  const timed = points.filter((p): p is GpxPoint & { time: number } => p.time !== undefined);
+  if (timed.length < 2) throw new Error("Ride butuh timestamp (<time>) di minimal 2 titik untuk back-test.");
+
+  let distanceM = 0;
+  let movingTimeS = 0;
+  let poweredS = 0;
+  let energyJ = 0;
+  const perSecond: number[] = []; // 1 Hz power over moving time, for NP
+
+  for (let i = 1; i < timed.length; i++) {
+    const a = timed[i - 1];
+    const b = timed[i];
+    if (!a || !b) continue;
+    const dt = (b.time - a.time) / 1000;
+    const d = haversineM(a.lat, a.lon, b.lat, b.lon);
+    distanceM += d;
+    if (dt <= 0 || d / dt < minMs) continue;
+    movingTimeS += dt;
+    if (b.powerW !== undefined) {
+      poweredS += dt;
+      energyJ += b.powerW * dt;
+      for (let k = 0; k < Math.round(dt); k++) perSecond.push(b.powerW);
+    }
+  }
+
+  const first = timed[0];
+  const last = timed[timed.length - 1];
+  const result: RideAnalysis = {
+    distanceM,
+    elapsedTimeS: first && last ? (last.time - first.time) / 1000 : 0,
+    movingTimeS,
+    powerCoverage: movingTimeS > 0 ? poweredS / movingTimeS : 0,
+  };
+  if (poweredS > 0) {
+    result.avgPowerW = energyJ / poweredS;
+    result.normalizedPowerW = normalizedPower(perSecond);
+  }
+  return result;
+}
+
+/** Coggan-style NP: 30 s rolling mean, raised to 4th power, averaged, 4th root. */
+export function normalizedPower(perSecond: number[]): number {
+  if (perSecond.length === 0) return 0;
+  const w = Math.min(30, perSecond.length);
+  let sum = 0;
+  for (let i = 0; i < w; i++) sum += perSecond[i] ?? 0;
+  let acc = 0;
+  let n = 0;
+  for (let i = w; i <= perSecond.length; i++) {
+    acc += (sum / w) ** 4;
+    n++;
+    if (i < perSecond.length) sum += (perSecond[i] ?? 0) - (perSecond[i - w] ?? 0);
+  }
+  return (acc / n) ** 0.25;
+}
+
+export const BacktestOptionsSchema = z.object({
+  massKg: z.number().min(30).max(250),
+  cdA: z.number().min(0.15).max(0.8).default(0.32),
+  crr: z.number().min(0.001).max(0.03).default(0.0045),
+  maxSpeedKmh: z.number().min(10).max(120).default(60),
+  powerSource: z.enum(["avg", "np"]).default("avg"),
+  /** Override power (W) — required when the file has no power data. */
+  powerW: z.number().min(30).max(600).optional(),
+  minMovingSpeedKmh: z.number().min(0.5).max(10).default(3),
+});
+export type BacktestOptions = z.input<typeof BacktestOptionsSchema>;
+
+export interface BacktestResult {
+  analysis: RideAnalysis;
+  powerUsedW: number;
+  powerSource: "avg" | "np" | "override";
+  predictedMovingTimeS: number;
+  actualMovingTimeS: number;
+  /** (predicted − actual) / actual × 100. Negative = model too optimistic. */
+  errorPct: number;
+}
+
+/**
+ * Back-test the physics model on a recorded ride: simulate the same route at the ride's
+ * constant average (or normalized) power, with no fatigue/stops/sleep, and compare moving time.
+ * This isolates the speed model (CdA/Crr/mass/smoothing); stop and fatigue models need separate checks.
+ */
+export function backtestRide(points: GpxPoint[], options: BacktestOptions): BacktestResult {
+  const o = BacktestOptionsSchema.parse(options);
+  const analysis = analyzeRide(points, { minMovingSpeedKmh: o.minMovingSpeedKmh });
+  let powerUsedW: number;
+  let powerSource: BacktestResult["powerSource"];
+  if (o.powerW !== undefined) {
+    powerUsedW = o.powerW;
+    powerSource = "override";
+  } else {
+    const p = o.powerSource === "np" ? analysis.normalizedPowerW : analysis.avgPowerW;
+    if (p === undefined) throw new Error("File tidak punya data power; berikan --power <W>.");
+    powerUsedW = p;
+    powerSource = o.powerSource;
+  }
+  const route = buildRoute(points);
+  const sim = simulate(
+    route,
+    {
+      massKg: o.massKg,
+      basePowerW: Math.max(30, powerUsedW),
+      cdA: o.cdA,
+      crr: o.crr,
+      maxSpeedKmh: o.maxSpeedKmh,
+      climbPowerFactor: 1,
+      descentPowerFactor: 1,
+      fatigueDecayPctPerHour: 0,
+    },
+    { stopMinPer100Km: 0, sleepAfterRidingHours: 0, scenarioPowerPct: 0, scenarioStopPct: 0 },
+  );
+  const predicted = sim.scenarios.base.movingTimeS;
+  return {
+    analysis,
+    powerUsedW,
+    powerSource,
+    predictedMovingTimeS: predicted,
+    actualMovingTimeS: analysis.movingTimeS,
+    errorPct: ((predicted - analysis.movingTimeS) / analysis.movingTimeS) * 100,
+  };
+}

@@ -17,6 +17,9 @@ export type RouteOptions = z.input<typeof RouteOptionsSchema>;
 export interface RouteSegment {
   startM: number;
   endM: number;
+  /** Position at segment start (interpolated on the resampled line). */
+  lat: number;
+  lon: number;
   /** Elevation at segment start, after smoothing. */
   eleM: number;
   gradePct: number;
@@ -64,25 +67,27 @@ function fillElevation(dist: number[], ele: (number | undefined)[], warnings: st
   });
 }
 
-/** Resample a polyline (cumulative distance + elevation) to a fixed spacing. */
-export function resample(dist: number[], ele: number[], stepM: number): { dist: number[]; ele: number[] } {
+/** Resample channels (e.g. elevation, lat, lon) defined at cumulative distances to a fixed spacing. */
+export function resample(dist: number[], channels: number[][], stepM: number): { dist: number[]; channels: number[][] } {
   const total = dist[dist.length - 1] ?? 0;
   const outD: number[] = [];
-  const outE: number[] = [];
+  const outC: number[][] = channels.map(() => []);
   let j = 0;
-  for (let d = 0; d < total; d += stepM) {
+  const push = (d: number): void => {
     while (j < dist.length - 2 && (dist[j + 1] ?? 0) < d) j++;
     const d0 = dist[j] ?? 0;
     const d1 = dist[j + 1] ?? d0;
-    const e0 = ele[j] ?? 0;
-    const e1 = ele[j + 1] ?? e0;
-    const t = d1 === d0 ? 0 : (d - d0) / (d1 - d0);
+    const t = d1 === d0 ? 0 : Math.min(1, Math.max(0, (d - d0) / (d1 - d0)));
     outD.push(d);
-    outE.push(e0 + t * (e1 - e0));
-  }
-  outD.push(total);
-  outE.push(ele[ele.length - 1] ?? 0);
-  return { dist: outD, ele: outE };
+    channels.forEach((ch, c) => {
+      const v0 = ch[j] ?? 0;
+      const v1 = ch[j + 1] ?? v0;
+      outC[c]?.push(v0 + t * (v1 - v0));
+    });
+  };
+  for (let d = 0; d < total; d += stepM) push(d);
+  push(total);
+  return { dist: outD, channels: outC };
 }
 
 /** Centered moving average with shrinking window at the edges. */
@@ -133,8 +138,9 @@ export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Rout
   if (total <= 0) throw new Error("Panjang route 0 m.");
 
   const rawEle = fillElevation(dist, points.map((p) => p.ele), warnings);
-  const rs = resample(dist, rawEle, opts.stepM);
-  const ele = smooth(rs.ele, opts.smoothWindow);
+  const rs = resample(dist, [rawEle, points.map((p) => p.lat), points.map((p) => p.lon)], opts.stepM);
+  const [rsEle = [], rsLat = [], rsLon = []] = rs.channels;
+  const ele = smooth(rsEle, opts.smoothWindow);
   const { ascentM, descentM } = ascentDescent(ele, opts.ascentThresholdM);
 
   const segments: RouteSegment[] = [];
@@ -147,7 +153,7 @@ export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Rout
     const e1 = ele[i + 1] ?? e0;
     const raw = ((e1 - e0) / len) * 100;
     const gradePct = Math.max(-opts.maxAbsGradePct, Math.min(opts.maxAbsGradePct, raw));
-    segments.push({ startM, endM, eleM: e0, gradePct });
+    segments.push({ startM, endM, lat: rsLat[i] ?? 0, lon: rsLon[i] ?? 0, eleM: e0, gradePct });
   }
   return { distanceM: total, ascentM, descentM, segments, warnings };
 }

@@ -61,3 +61,8 @@ export function cappedSpeedMs(p: PowerModelParams, maxSpeedKmh: number, minSpeed
   const v = solveSpeedMs(p);
   return Math.min(maxSpeedKmh / 3.6, Math.max(minSpeedKmh / 3.6, v));
 }
+
+/** Crank power needed to hold speed v (m/s) — inverse of `solveSpeedMs`. Used by the speed-based fallback. */
+export function powerForSpeedW(vMs: number, p: Omit<PowerModelParams, "powerW">): number {
+  return Math.max(0, requiredWheelPower(vMs, p) / p.drivetrainEff);
+}

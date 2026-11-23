@@ -7,6 +7,10 @@ export interface GpxPoint {
   lon: number;
   /** Elevation in metres, if the file has it. */
   ele?: number;
+  /** Timestamp (epoch ms) from `<time>`, for recorded rides. */
+  time?: number;
+  /** Power in watts from a power extension (`<power>`, `<PowerInWatts>`), if present. */
+  powerW?: number;
 }
 
 export interface GpxParseResult {
@@ -58,6 +62,21 @@ function childText(node: TNode, name: string): string | undefined {
   return text.length > 0 ? text : undefined;
 }
 
+const POWER_TAGS = new Set(["power", "powerinwatts"]);
+
+/** Depth-first search for the first descendant whose local name is in `names`. */
+function descendantText(node: TNode, names: Set<string>): string | undefined {
+  for (const c of elements(node.children)) {
+    if (names.has(localName(c.tagName))) {
+      const t = c.children.filter((x): x is string => typeof x === "string").join("").trim();
+      if (t.length > 0) return t;
+    }
+    const deeper = descendantText(c, names);
+    if (deeper !== undefined) return deeper;
+  }
+  return undefined;
+}
+
 function toPoint(node: TNode, warnings: string[]): GpxPoint | null {
   const lat = Number(node.attributes["lat"]);
   const lon = Number(node.attributes["lon"]);
@@ -65,9 +84,18 @@ function toPoint(node: TNode, warnings: string[]): GpxPoint | null {
     warnings.push(`Titik dengan koordinat invalid dilewati (lat=${String(node.attributes["lat"])}, lon=${String(node.attributes["lon"])})`);
     return null;
   }
+  const p: GpxPoint = { lat, lon };
   const eleText = childText(node, "ele");
-  const ele = eleText === undefined ? undefined : Number(eleText);
-  return ele !== undefined && Number.isFinite(ele) ? { lat, lon, ele } : { lat, lon };
+  const ele = eleText === undefined ? NaN : Number(eleText);
+  if (Number.isFinite(ele)) p.ele = ele;
+  const timeText = childText(node, "time");
+  const time = timeText === undefined ? NaN : Date.parse(timeText);
+  if (Number.isFinite(time)) p.time = time;
+  const ext = elements(node.children).find((c) => localName(c.tagName) === "extensions");
+  const powerText = ext ? descendantText(ext, POWER_TAGS) : undefined;
+  const power = powerText === undefined ? NaN : Number(powerText);
+  if (Number.isFinite(power) && power >= 0 && power < 3000) p.powerW = power;
+  return p;
 }
 
 /** Parse a GPX document. Prefers track points; falls back to route points. */

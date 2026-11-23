@@ -53,3 +53,16 @@ describe("simulate (end-to-end: GPX → route → plan)", () => {
     expect(() => simulate(route, { massKg: -1, basePowerW: 160 })).toThrow(ZodError);
   });
 });
+
+describe("timeline marks", () => {
+  it("emits a mark every 10 km plus finish, increasing, with finish = total time", () => {
+    const route = buildRoute(parseGpx(syntheticGpx(35_000, 50, hillyProfile)).points);
+    const r = simulate(route, rider, { sleepAfterRidingHours: 0 });
+    expect(r.marks.map((m) => Math.round(m.distM / 1000))).toEqual([10, 20, 30, 35]);
+    const base = r.marks.map((m) => m.elapsedS.base);
+    expect([...base].sort((a, b) => a - b)).toEqual(base);
+    expect(r.marks.at(-1)?.elapsedS.base).toBeCloseTo(r.scenarios.base.totalTimeS, 6);
+    expect(r.marks.at(-1)?.elapsedS.conservative).toBeCloseTo(r.scenarios.conservative.totalTimeS, 6);
+    expect(r.segments.at(-1)?.cumulativeElapsedS).toBeCloseTo(r.scenarios.base.totalTimeS, 6);
+  });
+});
