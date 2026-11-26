@@ -1,6 +1,8 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { DEFAULT_PLANNER_SETTINGS, type PresetMeta, type ScenarioName } from "@urs/engine";
 import { ConfidenceBadge, ROUGH_HINT, isRough } from "./ConfidenceBadge";
+import { PacingExport } from "./components/PacingExport";
+import { StrategyCompare, type PinnedStrategy } from "./components/StrategyCompare";
 import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import type { RunOutput } from "./sim.worker";
 import { fmtClock, fmtDuration, makeWhen, zoneOf } from "./time";
@@ -23,6 +25,10 @@ interface Props {
   previewStatus?: "computing" | "stale" | null;
   /** The run shown was simulated without any sleep (sleepMode "none", e.g. Pemula "Tanpa tidur" / sleepHours 0). */
   noSleep?: boolean;
+  /** Optional pinned strategy A for live A-vs-B comparison. */
+  pinned?: PinnedStrategy | null;
+  onPin?: () => void;
+  onUnpin?: () => void;
 }
 
 /** The engine's 30 h awake safety rule (off without sleep): the threshold for the "awake too long" warning. */
@@ -30,8 +36,24 @@ const MAX_AWAKE_H = DEFAULT_PLANNER_SETTINGS.clockMaxAwakeH;
 
 const pct = (part: number, whole: number): number => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
 
-export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula, previewStatus = null, noSleep = false }: Props) {
+export function ResultSummary({
+  out,
+  routeName,
+  startLocal,
+  timeZone,
+  promoted,
+  scenarioPowerPct,
+  scenarioStopPct,
+  confidence,
+  pemula,
+  previewStatus = null,
+  noSleep = false,
+  pinned = null,
+  onPin,
+  onUnpin,
+}: Props) {
   const ids = useId();
+  const [focusedScenario, setFocusedScenario] = useState<ScenarioName | null>(null);
   const tz = zoneOf(timeZone);
   const base = out.scenarios.base;
   const opt = out.scenarios.optimistic;
@@ -55,10 +77,29 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
 
   return (
     <section className="result" data-testid="result" aria-labelledby={`${ids}-title`}>
-      <h2 id={`${ids}-title`}>{out.name ?? routeName ?? "Rute"}</h2>
-      <p className="result-meta">
-        {(out.distanceM / 1000).toFixed(1)} km · tanjakan {Math.round(out.ascentM)} m · rata-rata {base.avgMovingSpeedKmh.toFixed(1)} km/j saat gowes
-      </p>
+      <div className="result-header">
+        <div className="result-title-row">
+          <h2 id={`${ids}-title`}>{out.name ?? routeName ?? "Rute"}</h2>
+          <div className="result-tools no-print">
+            {onPin && (
+              <button type="button" className="btn-subtle" onClick={onPin}>
+                {pinned ? "Update pin A" : "Pin A"}
+              </button>
+            )}
+            <PacingExport out={out} routeName={out.name ?? routeName ?? "Rute"} startLocal={startLocal} timeZone={timeZone} />
+          </div>
+        </div>
+        <p className="result-meta">
+          <span>
+            {(out.distanceM / 1000).toFixed(1)} km · tanjakan {Math.round(out.ascentM)} m
+          </span>
+          <span className="meta-speed-highlight">
+            rata-rata <b>{base.avgMovingSpeedKmh.toFixed(1)} km/j</b> saat gowes
+          </span>
+        </p>
+      </div>
+
+      {pinned && onUnpin && <StrategyCompare pinned={pinned} current={base} onUnpin={onUnpin} />}
 
       <div className={previewStatus === "stale" ? "hero stale" : "hero"}>
         <div role="status" className="preview-status">
@@ -68,7 +109,8 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
             </p>
           )}
           {previewStatus === "computing" && (
-            <p className="muted" data-testid="preview-computing">
+            <p className="muted computing-row" data-testid="preview-computing">
+              <span className="pulse-dot" aria-hidden="true" />
               Menghitung ulang…
             </p>
           )}
@@ -167,10 +209,21 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
         </div>
       )}
 
-      <h3 className="sub-title">Rincian per skenario</h3>
+      <div className="section-head">
+        <h3 className="sub-title">Rincian per skenario</h3>
+        <span className="hint">Klik kartu untuk lihat porsi waktu</span>
+      </div>
       <ul className="scenario-list" data-testid="scenarios">
         {SCENARIOS.map((k) => (
-          <ScenarioCard key={k} name={k} s={out.scenarios[k]} longest={longest} finish={finishOf(k)} />
+          <ScenarioCard
+            key={k}
+            name={k}
+            s={out.scenarios[k]}
+            longest={longest}
+            finish={finishOf(k)}
+            expanded={focusedScenario === k}
+            onToggle={() => setFocusedScenario((cur) => (cur === k ? null : k))}
+          />
         ))}
       </ul>
       <p className="legend muted" aria-hidden="true">
@@ -220,9 +273,31 @@ function RangeEnd({ label, total, finish, end = false }: { label: string; total:
   );
 }
 
-function ScenarioCard({ name, s, longest, finish }: { name: ScenarioName; s: RunOutput["scenarios"][ScenarioName]; longest: number; finish: string | null }) {
+function ScenarioCard({
+  name,
+  s,
+  longest,
+  finish,
+  expanded,
+  onToggle,
+}: {
+  name: ScenarioName;
+  s: RunOutput["scenarios"][ScenarioName];
+  longest: number;
+  finish: string | null;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const ridePct = Math.round(pct(s.movingTimeS, s.totalTimeS));
+  const stopPct = Math.round(pct(s.stopTimeS, s.totalTimeS));
+  const sleepPct = Math.round(pct(s.sleepTimeS, s.totalTimeS));
+
   return (
-    <li className={name === "base" ? "scenario main" : "scenario"} data-testid={`scenario-${name}`}>
+    <li
+      className={["scenario", name === "base" ? "main" : "", expanded ? "expanded" : ""].filter(Boolean).join(" ")}
+      data-testid={`scenario-${name}`}
+      onClick={onToggle}
+    >
       <div className="scenario-head">
         <span>{SCENARIO_LABELS[name]}</span>
         <span className="scenario-total">
@@ -266,6 +341,14 @@ function ScenarioCard({ name, s, longest, finish }: { name: ScenarioName; s: Run
           </div>
         )}
       </dl>
+      {expanded && (
+        <div className="scenario-extra">
+          <span className="share-pill ride">Gowes {ridePct}%</span>
+          {s.stopTimeS > 0 && <span className="share-pill stop">Stop {stopPct}%</span>}
+          {s.sleepTimeS > 0 && <span className="share-pill sleep">Tidur {sleepPct}%</span>}
+          <span className="share-pill neutral">Avg {s.avgMovingSpeedKmh.toFixed(1)} km/j</span>
+        </div>
+      )}
     </li>
   );
 }

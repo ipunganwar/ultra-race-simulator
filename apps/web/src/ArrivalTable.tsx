@@ -12,10 +12,14 @@ interface Props {
 
 export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
   const [every, setEvery] = useState<10 | 50>(50);
+  const [nightOnly, setNightOnly] = useState(false);
   const hasStart = Number.isFinite(startMs(startLocal, timeZone));
   const when = makeWhen(startLocal, timeZone);
   const last = marks[marks.length - 1];
-  const rows = marks.filter((m) => m === last || Math.round(m.distM / 1000) % every === 0);
+  const totalDist = last?.distM ?? 0;
+  const intervalRows = marks.filter((m) => m === last || Math.round(m.distM / 1000) % every === 0);
+  const hasNight = intervalRows.some((m) => m.night);
+  const rows = nightOnly && hasNight ? intervalRows.filter((m) => m.night) : intervalRows;
 
   return (
     <section className="card">
@@ -30,6 +34,16 @@ export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
             ({zoneOf(timeZone)})
           </small>
         </h3>
+        {hasNight && (
+          <button
+            type="button"
+            className={nightOnly ? "series-pill active night" : "series-pill"}
+            aria-pressed={nightOnly}
+            onClick={() => setNightOnly((v) => !v)}
+          >
+            Malam saja
+          </button>
+        )}
       </div>
       {!hasStart && <p className="hint">Isi waktu start buat lihat jam tiba dan efek malam. Sekarang yang ditampilkan durasi sejak start.</p>}
       <div className="table-scroll">
@@ -44,15 +58,23 @@ export function ArrivalTable({ marks, startLocal, timeZone }: Props) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((m) => (
-              <tr key={m.distM} className={m.night ? "night" : undefined}>
-                <td>{(m.distM / 1000).toFixed(m === last ? 1 : 0)}</td>
-                {SCENARIOS.map((s) => (
-                  <td key={s}>{when(m.elapsedS[s])}</td>
-                ))}
-                <td>{m.night ? <span className="night-badge">malam</span> : ""}</td>
-              </tr>
-            ))}
+            {rows.map((m) => {
+              const progress = totalDist > 0 ? Math.min(100, Math.round((m.distM / totalDist) * 100)) : 0;
+              return (
+                <tr key={m.distM} className={m.night ? "night" : undefined}>
+                  <td className="km-cell">
+                    <span>{(m.distM / 1000).toFixed(m === last ? 1 : 0)}</span>
+                    <span className="km-bar" aria-hidden="true">
+                      <span className="km-bar-fill" style={{ width: `${progress}%` }} />
+                    </span>
+                  </td>
+                  {SCENARIOS.map((s) => (
+                    <td key={s}>{when(m.elapsedS[s])}</td>
+                  ))}
+                  <td>{m.night ? <span className="night-badge">malam</span> : ""}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

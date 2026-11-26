@@ -7,8 +7,8 @@ export const RouteOptionsSchema = z.object({
   stepM: z.number().min(10).max(1000).default(100),
   /** Moving-average window (number of resampled points, odd). TopoFusion cites width 5 as typical. */
   smoothWindow: z.number().int().min(1).max(51).default(5),
-  /** Ascent hysteresis dead band in metres (sources cite a few metres up to ~10 m). */
-  ascentThresholdM: z.number().min(0).max(50).default(5),
+  /** Ascent hysteresis dead band in metres (Strava/Garmin typically use ~2–4 m). */
+  ascentThresholdM: z.number().min(0).max(50).default(3),
   /** Clamp grades to a plausible range (placeholder). */
   maxAbsGradePct: z.number().min(1).max(50).default(25),
 });
@@ -106,25 +106,94 @@ export function smooth(values: number[], window: number): number[] {
   });
 }
 
-/** Total ascent/descent with a hysteresis dead band so noise isn't counted as climbing. */
+/**
+ * Total ascent/descent with peak/valley hysteresis.
+ * Tracks the true running peak (while climbing) or valley (while descending) and only commits
+ * on a reversal ≥ `thresholdM`, avoiding noise inflation without clipping climb crests.
+ */
 export function ascentDescent(ele: number[], thresholdM: number): { ascentM: number; descentM: number } {
+  if (ele.length < 2) return { ascentM: 0, descentM: 0 };
+  if (thresholdM <= 0) {
+    let ascentM = 0;
+    let descentM = 0;
+    for (let i = 1; i < ele.length; i++) {
+      const diff = (ele[i] ?? 0) - (ele[i - 1] ?? 0);
+      if (diff > 0) ascentM += diff;
+      else descentM -= diff;
+    }
+    return { ascentM, descentM };
+  }
+
   let ascentM = 0;
   let descentM = 0;
-  let ref = ele[0] ?? 0;
-  for (const e of ele) {
-    const diff = e - ref;
-    if (diff >= thresholdM) {
-      ascentM += diff;
-      ref = e;
-    } else if (diff <= -thresholdM) {
-      descentM -= diff;
-      ref = e;
+  let dir: -1 | 0 | 1 = 0;
+  let low = ele[0] ?? 0;
+  let high = low;
+  let base = low;
+  let extreme = low;
+
+  for (let i = 1; i < ele.length; i++) {
+    const e = ele[i] ?? 0;
+    if (dir === 0) {
+      if (e < low) low = e;
+      if (e > high) high = e;
+      if (e - low >= thresholdM) {
+        dir = 1;
+        base = low;
+        extreme = e;
+      } else if (high - e >= thresholdM) {
+        dir = -1;
+        base = high;
+        extreme = e;
+      }
+    } else if (dir === 1) {
+      if (e > extreme) {
+        extreme = e;
+      } else if (extreme - e >= thresholdM) {
+        ascentM += extreme - base;
+        dir = -1;
+        base = extreme;
+        extreme = e;
+      }
+    } else {
+      if (e < extreme) {
+        extreme = e;
+      } else if (e - extreme >= thresholdM) {
+        descentM += base - extreme;
+        dir = 1;
+        base = extreme;
+        extreme = e;
+      }
     }
   }
+
+  if (dir === 1) ascentM += extreme - base;
+  else if (dir === -1) descentM += base - extreme;
+
   return { ascentM, descentM };
 }
 
-/** GPX points → resampled, smoothed route segments with grade. */
+/** Step distance between two points: prefers monotonic FIT device distance when plausible, else Haversine. */
+export function stepDistanceM(a: GpxPoint, b: GpxPoint): number {
+  const hav = haversineM(a.lat, a.lon, b.lat, b.lon);
+  if (a.distM !== undefined && b.distM !== undefined) {
+    const dd = b.distM - a.distM;
+    if (dd >= 0 && dd <= Math.max(500, hav * 3)) return dd;
+  }
+  return hav;
+}
+
+/** Estimate high-frequency point-to-point elevation jitter (mean |second difference| / 2, metres). */
+function elevationJitterM(ele: number[]): number {
+  if (ele.length < 20) return 0;
+  let sum = 0;
+  for (let i = 1; i < ele.length - 1; i++) {
+    sum += Math.abs((ele[i - 1] ?? 0) - 2 * (ele[i] ?? 0) + (ele[i + 1] ?? 0)) * 0.5;
+  }
+  return sum / (ele.length - 2);
+}
+
+/** GPX/FIT points → resampled, smoothed route segments with grade. */
 export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Route {
   const opts = RouteOptionsSchema.parse(options);
   if (points.length < 2) throw new Error("Route butuh minimal 2 titik.");
@@ -135,7 +204,7 @@ export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Rout
     const a = points[i - 1];
     const b = points[i];
     if (!a || !b) continue;
-    dist.push((dist[i - 1] ?? 0) + haversineM(a.lat, a.lon, b.lat, b.lon));
+    dist.push((dist[i - 1] ?? 0) + stepDistanceM(a, b));
   }
   const total = dist[dist.length - 1] ?? 0;
   if (total <= 0) throw new Error("Panjang route 0 m.");
@@ -144,7 +213,13 @@ export function buildRoute(points: GpxPoint[], options: RouteOptions = {}): Rout
   const rs = resample(dist, [rawEle, points.map((p) => p.lat), points.map((p) => p.lon)], opts.stepM);
   const [rsEle = [], rsLat = [], rsLon = []] = rs.channels;
   const ele = smooth(rsEle, opts.smoothWindow);
-  const { ascentM, descentM } = ascentDescent(ele, opts.ascentThresholdM);
+  // Compute ascent/descent on the 100 m resampled elevation (before the 500 m physics smoother)
+  // so rollers and crests aren't double-damped while segment grades stay calibrated.
+  // For noisy non-barometric GPS tracks (high jitter), raise the dead band like Strava does.
+  const noisyEle = options.ascentThresholdM === undefined && elevationJitterM(rawEle) >= 1.5;
+  const ascentThreshold = noisyEle ? Math.max(opts.ascentThresholdM, 8) : opts.ascentThresholdM;
+  if (noisyEle) warnings.push(`Data elevasi cukup berisik; ambang tanjakan dinaikkan ke ${ascentThreshold} m.`);
+  const { ascentM, descentM } = ascentDescent(rsEle, ascentThreshold);
 
   const segments: RouteSegment[] = [];
   for (let i = 0; i < rs.dist.length - 1; i++) {

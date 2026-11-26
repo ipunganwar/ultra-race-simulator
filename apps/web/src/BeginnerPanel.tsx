@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   PlannerSettingsSchema,
   SLEEP_HOURS_NONE,
@@ -89,7 +89,15 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const [climbRaw, setClimbRaw] = useState<string>(applied?.climbSpeedKmh === undefined ? "" : String(applied.climbSpeedKmh));
   const [climbDirty, setClimbDirty] = useState<boolean>(applied?.climbSpeedKmh !== undefined);
   const [restRaw, setRestRaw] = useState<string | null>(null);
-  const restoredRate = applied?.stopMinPer100Km;
+  const [restoredRate, setRestoredRate] = useState<number | undefined>(applied?.stopMinPer100Km);
+  const prevRouteName = useRef<string | null>(routeName);
+  useEffect(() => {
+    if (prevRouteName.current !== null && routeName !== null && prevRouteName.current !== routeName) {
+      setRestRaw(null);
+      setTouched((t) => (t.rest ? { ...t, rest: false } : t));
+    }
+    prevRouteName.current = routeName;
+  }, [routeName]);
   const [sleepRaw, setSleepRaw] = useState<string>(applied?.sleepHours === undefined ? "" : String(applied.sleepHours));
   const [touched, setTouched] = useState<Record<Field, boolean>>(NO_TOUCH);
   const [status, setStatus] = useState<string | null>(null);
@@ -205,13 +213,18 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
   const sleepCountHint = manual && previewSleepCount !== null && previewSleepCount > 0 ? `sekitar ${fmtNum(previewSleepCount)} kali tidur di rute ini` : null;
 
   function onRestStyle(r: RestStyle): void {
+    if (r !== restStyle) {
+      setRestRaw(null);
+      setRestoredRate(undefined);
+      setTouched((t) => ({ ...t, rest: false }));
+    }
     setRestStyle(r);
     if (choice === "pagi" && defaultChoice(r) !== "pagi") setChoice(defaultChoice(r));
   }
 
   function onChoice(c: SleepChoice): void {
     if (c === "manual" && choice !== "manual") {
-      if (sleepRaw.trim() === "") setSleepRaw(prefillSleep(choice, sentLevel, restStyle));
+      setSleepRaw(prefillSleep(choice, sentLevel, restStyle));
       setTouched((t) => ({ ...t, sleep: false }));
     }
     setChoice(c);
@@ -292,6 +305,34 @@ export function BeginnerPanel({ value, onValidChange, routeName, applied, onAppl
           2. Kapan start? <small className="hint">(jam lokal event)</small>
         </label>
         <input type="datetime-local" id="startLocal" name="startLocal" value={value.startLocal} onChange={(e) => onStart(e.target.value)} />
+        <div className="quick-chips" role="group" aria-label="Pilihan cepat waktu start">
+          {[
+            { label: "Besok 05:00", days: 1, hh: "05:00" },
+            { label: "Besok 06:00", days: 1, hh: "06:00" },
+            { label: "Malam 18:00", days: 1, hh: "18:00" },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              className="quick-chip"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() + preset.days);
+                const y = d.getFullYear();
+                const m = String(d.getMonth() + 1).padStart(2, "0");
+                const day = String(d.getDate()).padStart(2, "0");
+                onStart(`${y}-${m}-${day}T${preset.hh}`);
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+          {value.startLocal && (
+            <button type="button" className="quick-chip clear" onClick={() => onStart("")}>
+              Kosongkan
+            </button>
+          )}
+        </div>
       </div>
 
       <SpeedSection

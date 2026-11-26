@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { haversineM } from "./geo";
 import type { GpxPoint } from "./gpx";
 import { RHO_SEA_LEVEL, powerForSpeedW } from "./physics";
-import { buildRoute } from "./route";
+import { buildRoute, stepDistanceM } from "./route";
 import { simulate } from "./simulate";
 
 export interface RideAnalysis {
@@ -19,13 +18,16 @@ export interface RideAnalysis {
 }
 
 export interface AnalyzeOptions {
-  /** Below this speed an interval counts as stopped. Placeholder threshold. */
+  /** Below this speed an interval counts as stopped (Strava cycling threshold ≈ 2 km/h). */
   minMovingSpeedKmh?: number;
+  /** Intervals longer than this (seconds) are treated as recording gaps/stops rather than continuous riding. */
+  maxGapS?: number;
 }
 
 /** Derive actual moving time and power stats from a recorded ride (points need timestamps). */
 export function analyzeRide(points: GpxPoint[], options: AnalyzeOptions = {}): RideAnalysis {
-  const minMs = (options.minMovingSpeedKmh ?? 3) / 3.6;
+  const minMs = (options.minMovingSpeedKmh ?? 2) / 3.6;
+  const maxGapS = options.maxGapS ?? 30;
   const timed = points.filter((p): p is GpxPoint & { time: number } => p.time !== undefined);
   if (timed.length < 2) throw new Error("Ride butuh timestamp (<time>) di minimal 2 titik untuk back-test.");
 
@@ -40,9 +42,9 @@ export function analyzeRide(points: GpxPoint[], options: AnalyzeOptions = {}): R
     const b = timed[i];
     if (!a || !b) continue;
     const dt = (b.time - a.time) / 1000;
-    const d = haversineM(a.lat, a.lon, b.lat, b.lon);
+    const d = stepDistanceM(a, b);
     distanceM += d;
-    if (dt <= 0 || d / dt < minMs) continue;
+    if (dt <= 0 || dt > maxGapS || d / dt < minMs) continue;
     movingTimeS += dt;
     if (b.powerW !== undefined) {
       poweredS += dt;

@@ -41,6 +41,7 @@ export function parseFit(bytes: Uint8Array, limits: FitParseLimits = DEFAULT_FIT
     }
     const p: GpxPoint = { lat: r.lat as number, lon: r.lon as number };
     if (r.altitudeM !== undefined) p.ele = r.altitudeM;
+    if (r.distanceM !== undefined && Number.isFinite(r.distanceM) && r.distanceM >= 0) p.distM = r.distanceM;
     if (r.timestampMs !== undefined) p.time = r.timestampMs;
     if (r.powerW !== undefined && r.powerW < 3000) p.powerW = r.powerW;
     points.push(p);

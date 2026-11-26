@@ -15,6 +15,8 @@ import { RouteList } from "./RouteList";
 import { SettingsForm } from "./SettingsForm";
 import { BeginnerPanel, type BeginnerPreview } from "./BeginnerPanel";
 import { ResultSummary } from "./ResultSummary";
+import { ThemeToggle } from "./components/ThemeToggle";
+import type { PinnedStrategy } from "./components/StrategyCompare";
 import { getSim } from "./simClient";
 import { useSimulation } from "./hooks/useSimulation";
 import {
@@ -82,6 +84,13 @@ export function App() {
   const [preview, setPreview] = useState<BeginnerPreview | null>(null);
   /** True while the Pemula inputs are invalid: the shown result is the last valid preview, not the current input. */
   const [previewStale, setPreviewStale] = useState(false);
+  /** Live coordinate hovered on the elevation chart, synced to the map marker. */
+  const [hoverCoord, setHoverCoord] = useState<[number, number] | null>(null);
+  /** Pinned strategy A for side-by-side comparison; cleared when switching routes. */
+  const [pinned, setPinned] = useState<PinnedStrategy | null>(null);
+  useEffect(() => {
+    setPinned(null);
+  }, [route?.meta.id]);
 
   const plan = route?.plan ?? orphanPlan;
   // One stable merged object per (global, plan) pair: the form resets its draft only when this identity
@@ -314,6 +323,7 @@ export function App() {
             <p className="hint">Semua dihitung di browser kamu. File GPX/FIT tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
           </div>
         </div>
+        <ThemeToggle />
       </header>
 
       <input
@@ -406,46 +416,70 @@ export function App() {
       )}
 
       {/* Always the same wrapper, so loading a route never remounts the settings (unapplied Pemula choices survive). */}
-      <div className={["workspace", route && out ? "has-result" : "", pemula ? "pemula" : ""].filter(Boolean).join(" ")}>
-        {route && out && (
-          <div className="hasil-hero">
-            <ResultSummary
-              out={out}
-              routeName={route.meta.name}
-              startLocal={settings.startLocal}
-              timeZone={tz}
-              promoted={warnings.promoted}
-              scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
-              scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
-              confidence={confidence}
-              pemula={pemula}
-              previewStatus={previewStatus}
-              noSleep={outNoSleep}
-            />
-          </div>
-        )}
-        <div className="settings-col">{settingsBlock}</div>
-        {route && out && (
-          <div className="hasil-rest">
-            {warnings.rest.length > 0 && (
-              <details className="card-details">
-                <summary>{warnings.rest.length} peringatan</summary>
-                <ul>
-                  {warnings.rest.slice(0, 20).map((w, i) => (
-                    <li key={i}>{w}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <Suspense fallback={<p className="hint card-loading">Memuat peta &amp; grafik…</p>}>
-              <RouteMap track={out.track} />
-              <ElevationChart profile={out.profile} />
-            </Suspense>
-            <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
-            <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
-          </div>
-        )}
-      </div>
+      {(() => {
+        const hasilRest =
+          route && out ? (
+            <div className={pemula ? "hasil-rest hasil-rest-below" : "hasil-rest"}>
+              {warnings.rest.length > 0 && (
+                <details className="card-details">
+                  <summary>{warnings.rest.length} peringatan</summary>
+                  <ul>
+                    {warnings.rest.slice(0, 20).map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <Suspense fallback={<p className="hint card-loading">Memuat peta &amp; grafik…</p>}>
+                <RouteMap track={out.track} hoverCoord={hoverCoord} checkpointPins={out.checkpointPins} sleeps={out.sleeps} />
+                <ElevationChart profile={out.profile} onHoverCoord={setHoverCoord} checkpointPins={out.checkpointPins} sleeps={out.sleeps} />
+              </Suspense>
+              <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
+              <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
+            </div>
+          ) : null;
+
+        return (
+          <>
+            <div className={["workspace", route && out ? "has-result" : "", pemula ? "pemula" : ""].filter(Boolean).join(" ")}>
+              {route && out && (
+                <div className="hasil-hero">
+                  <ResultSummary
+                    out={out}
+                    routeName={route.meta.name}
+                    startLocal={settings.startLocal}
+                    timeZone={tz}
+                    promoted={warnings.promoted}
+                    scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
+                    scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
+                    confidence={confidence}
+                    pemula={pemula}
+                    previewStatus={previewStatus}
+                    noSleep={outNoSleep}
+                    pinned={pinned}
+                    onPin={() => {
+                      const sleepTag =
+                        simSettings.sleepMode === "none"
+                          ? "tanpa tidur"
+                          : out.scenarios.base.sleepCount > 0
+                            ? `${out.scenarios.base.sleepCount}× tidur`
+                            : "tanpa tidur";
+                      setPinned({
+                        label: `${simSettings.flatSpeedKmh} km/j · ${sleepTag}`,
+                        base: out.scenarios.base,
+                      });
+                    }}
+                    onUnpin={() => setPinned(null)}
+                  />
+                </div>
+              )}
+              <div className="settings-col">{settingsBlock}</div>
+              {!pemula && hasilRest}
+            </div>
+            {pemula && hasilRest}
+          </>
+        );
+      })()}
     </main>
   );
 }

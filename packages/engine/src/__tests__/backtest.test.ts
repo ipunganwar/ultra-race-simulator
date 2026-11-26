@@ -24,6 +24,17 @@ describe("analyzeRide", () => {
   it("throws without timestamps", () => {
     expect(() => analyzeRide([{ lat: 0, lon: 0 }, { lat: 0.01, lon: 0 }])).toThrow(/timestamp/);
   });
+
+  it("caps long recording gaps so they do not inflate moving time or NP", () => {
+    const t0 = Date.parse("2026-01-10T06:00:00Z");
+    const a = analyzeRide([
+      { lat: 0, lon: 0, time: t0, powerW: 200 },
+      { lat: 0.001, lon: 0, time: t0 + 15_000, powerW: 200 }, // 15 s moving (~26 km/h)
+      { lat: 0.02, lon: 0, time: t0 + 615_000, powerW: 350 }, // 600 s gap (> maxGapS 30 s) → excluded
+    ]);
+    expect(a.movingTimeS).toBe(15);
+    expect(a.avgPowerW).toBeCloseTo(200, 6);
+  });
 });
 
 describe("normalizedPower", () => {

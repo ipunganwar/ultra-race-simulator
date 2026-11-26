@@ -68,12 +68,24 @@ export interface CheckpointResult {
   status: Record<ScenarioName, CutoffStatus>;
 }
 
+export interface SleepEvent {
+  distM: number;
+  /** Elapsed seconds since start when this sleep begins. */
+  startElapsedS: number;
+  /** Sleep duration in seconds. */
+  durationS: number;
+  lat: number;
+  lon: number;
+}
+
 export interface SimulationResult {
   engineVersion: string;
   distanceM: number;
   ascentM: number;
   /** Per-segment pacing for the base scenario. */
   segments: SegmentResult[];
+  /** Sleep events for the base scenario (with route position and timing). */
+  sleeps: SleepEvent[];
   scenarios: Record<ScenarioName, ScenarioResult>;
   /** Arrival marks every `markEveryM` metres plus the finish. */
   marks: DistanceMark[];
@@ -95,6 +107,7 @@ type RouteEvent =
 interface ScenarioRun {
   result: ScenarioResult;
   segments: SegmentResult[];
+  sleeps: SleepEvent[];
   marks: { distM: number; elapsedS: number; night: boolean }[];
   checkpoints: Map<string, { arrivalS: number; departureS: number }>;
 }
@@ -140,6 +153,7 @@ function runScenario(
   markEveryM: number,
 ): ScenarioRun {
   const segments: SegmentResult[] = [];
+  const sleeps: SleepEvent[] = [];
   const marks: ScenarioRun["marks"] = [];
   const cpTimes: ScenarioRun["checkpoints"] = new Map();
   const events = routeEvents(strategy);
@@ -176,11 +190,12 @@ function runScenario(
   const floor = rider.fatigueFloorPct / 100;
   const recovery = strategy.sleepFatigueRecoveryPct / 100;
 
-  const sleep = (durationS: number): void => {
+  const sleep = (durationS: number, distM: number, startS: number, lat: number, lon: number): void => {
     sleepTimeS += durationS;
     sleepCount++;
     ridingSinceSleepS = 0;
     fatigueHours *= 1 - recovery;
+    if (collectSegments) sleeps.push({ distM, startElapsedS: startS, durationS, lat, lon });
   };
 
   for (const seg of route.segments) {
@@ -243,12 +258,12 @@ function runScenario(
           dwellS += stop;
           if (plannedSleepOn && ev.cp.sleepMin > 0) {
             const s = ev.cp.sleepMin * 60 * tweak.stopFactor;
-            sleep(s);
+            sleep(s, ev.distM, arrivalS + stop, seg.lat, seg.lon);
             dwellS += s;
           }
         } else {
           const s = ev.durationMin * 60 * tweak.stopFactor;
-          sleep(s);
+          sleep(s, ev.distM, arrivalS, seg.lat, seg.lon);
           dwellS += s;
         }
       }
@@ -258,7 +273,7 @@ function runScenario(
     elapsedS += addedS;
 
     if (intervalOn && ridingSinceSleepS >= strategy.sleepAfterRidingHours * 3600 && seg.endM < route.distanceM) {
-      sleep(intervalSleepS);
+      sleep(intervalSleepS, seg.endM, elapsedS, seg.lat, seg.lon);
       elapsedS += intervalSleepS;
     }
 
@@ -272,7 +287,7 @@ function runScenario(
       if (due || safety) {
         const base = cs.wakeMin === null ? strategy.sleepDurationMin : (cs.wakeMin - local + 1440) % 1440;
         const durS = Math.min(cs.maxDurationMin, Math.max(cs.minDurationMin, base)) * 60 * tweak.stopFactor;
-        sleep(durS);
+        sleep(durS, seg.endM, elapsedS, seg.lat, seg.lon);
         elapsedS += durS;
         wokeAtElapsedS = elapsedS;
       }
@@ -282,6 +297,7 @@ function runScenario(
 
   return {
     segments,
+    sleeps,
     marks,
     checkpoints: cpTimes,
     result: {
@@ -386,6 +402,7 @@ export function simulate(
     distanceM: route.distanceM,
     ascentM: route.ascentM,
     segments: runs.base.segments,
+    sleeps: runs.base.sleeps,
     scenarios: per((r) => r.result),
     marks,
     checkpoints,

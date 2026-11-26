@@ -11,14 +11,24 @@ import {
   toSimulationInputs,
   type CheckpointResult,
   type CsvImportResult,
+  type CutoffStatus,
   type RouteFormat,
   type DistanceMark,
   type PlannerSettingsInput,
   type Route,
   type ScenarioName,
   type ScenarioResult,
+  type SleepEvent,
   type SunTimes,
 } from "@urs/engine";
+
+export interface CheckpointPin {
+  id: string;
+  name: string;
+  km: number;
+  coord: [number, number];
+  status: CutoffStatus;
+}
 
 export interface Profile {
   km: number[];
@@ -26,6 +36,8 @@ export interface Profile {
   speedKmh: number[];
   powerW: number[];
   night: boolean[];
+  lon: number[];
+  lat: number[];
 }
 
 export interface WaypointCheckpoint {
@@ -50,6 +62,10 @@ export interface RunOutput {
   scenarios: Record<ScenarioName, ScenarioResult>;
   marks: DistanceMark[];
   checkpoints: CheckpointResult[];
+  /** Checkpoint coordinates + base cutoff status for map & chart markers. */
+  checkpointPins: CheckpointPin[];
+  /** Base-scenario sleep events with route position & timing. */
+  sleeps: SleepEvent[];
   sunAtStart?: SunTimes;
   /** GPX waypoints snapped to the route — offered to the user as checkpoints. */
   waypointCheckpoints: WaypointCheckpoint[];
@@ -110,7 +126,7 @@ const api = {
 
     const segs = sim.segments;
     const chartStep = Math.max(1, Math.ceil(segs.length / MAX_CHART_POINTS));
-    const profile: Profile = { km: [], ele: [], speedKmh: [], powerW: [], night: [] };
+    const profile: Profile = { km: [], ele: [], speedKmh: [], powerW: [], night: [], lon: [], lat: [] };
     for (let i = 0; i < segs.length; i += chartStep) {
       const s = segs[i];
       if (!s) continue;
@@ -119,6 +135,8 @@ const api = {
       profile.speedKmh.push(s.speedKmh);
       profile.powerW.push(s.powerW);
       profile.night.push(s.night);
+      profile.lon.push(s.lon);
+      profile.lat.push(s.lat);
     }
     const trackStep = Math.max(1, Math.ceil(segs.length / MAX_TRACK_POINTS));
     const track: [number, number][] = [];
@@ -127,6 +145,20 @@ const api = {
       if (s) track.push([s.lon, s.lat]);
     }
     if (c.route.endLat !== undefined && c.route.endLon !== undefined) track.push([c.route.endLon, c.route.endLat]);
+
+    const checkpointPins: CheckpointPin[] = sim.checkpoints
+      .map((cp): CheckpointPin | null => {
+        const seg = segs.find((s) => s.endM >= cp.distM) ?? segs[segs.length - 1];
+        if (!seg) return null;
+        return {
+          id: cp.id,
+          name: cp.name,
+          km: Math.round(cp.distM / 100) / 10,
+          coord: [seg.lon, seg.lat],
+          status: cp.status.base,
+        };
+      })
+      .filter((p): p is CheckpointPin => p !== null);
 
     const out: RunOutput = {
       format: c.format,
@@ -137,6 +169,8 @@ const api = {
       scenarios: sim.scenarios,
       marks: sim.marks,
       checkpoints: sim.checkpoints,
+      checkpointPins,
+      sleeps: sim.sleeps,
       waypointCheckpoints: c.waypointCheckpoints,
       skippedWaypoints: c.skippedWaypoints,
       warnings: [...c.warnings, ...warnings, ...sim.warnings],

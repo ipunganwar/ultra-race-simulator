@@ -7,6 +7,8 @@ export interface GpxPoint {
   lon: number;
   /** Elevation in metres, if the file has it. */
   ele?: number;
+  /** Cumulative distance in metres from the device (e.g. FIT wheel sensor / filtered stream), if present. */
+  distM?: number;
   /** Timestamp (epoch ms) from `<time>`, for recorded rides. */
   time?: number;
   /** Power in watts from a power extension (`<power>`, `<PowerInWatts>`), if present. */
