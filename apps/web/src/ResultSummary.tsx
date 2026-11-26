@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { PresetMeta, ScenarioName } from "@urs/engine";
+import { DEFAULT_PLANNER_SETTINGS, type PresetMeta, type ScenarioName } from "@urs/engine";
 import { ConfidenceBadge, ROUGH_HINT, isRough } from "./ConfidenceBadge";
 import { SCENARIOS, SCENARIO_LABELS } from "./scenarios";
 import type { RunOutput } from "./sim.worker";
@@ -21,11 +21,16 @@ interface Props {
   pemula: boolean;
   /** Pemula live preview state: recomputing, or out of date because an input is invalid (null = current). */
   previewStatus?: "computing" | "stale" | null;
+  /** The run shown was simulated without any sleep (sleepMode "none", e.g. Pemula "Tanpa tidur" / sleepHours 0). */
+  noSleep?: boolean;
 }
+
+/** The engine's 30 h awake safety rule (off without sleep): the threshold for the "awake too long" warning. */
+const MAX_AWAKE_H = DEFAULT_PLANNER_SETTINGS.clockMaxAwakeH;
 
 const pct = (part: number, whole: number): number => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
 
-export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula, previewStatus = null }: Props) {
+export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, scenarioPowerPct, scenarioStopPct, confidence, pemula, previewStatus = null, noSleep = false }: Props) {
   const ids = useId();
   const tz = zoneOf(timeZone);
   const base = out.scenarios.base;
@@ -41,6 +46,8 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
   const basePos = pct(base.totalTimeS, cons.totalTimeS);
   // Pemula with a start time: the finish clock is the headline, the duration a smaller line.
   const clockHero = pemula && finish !== null;
+  // No sleep and more than the safety rule's awake hours in the shown Perkiraan run (riding + stops, sleep excluded).
+  const awakeTooLong = noSleep && base.totalTimeS - base.sleepTimeS > MAX_AWAKE_H * 3600;
   // Stacked bars share one scale so the three scenarios compare visually.
   const longest = Math.max(...SCENARIOS.map((k) => out.scenarios[k].totalTimeS));
   const hasStop = SCENARIOS.some((k) => out.scenarios[k].stopTimeS > 0);
@@ -111,6 +118,11 @@ export function ResultSummary({ out, routeName, startLocal, timeZone, promoted, 
             </div>
           )}
         </div>
+        {awakeTooLong && (
+          <p className="awake-warn" role="status" data-testid="awake-warning">
+            Kamu bakal melek lebih dari {MAX_AWAKE_H} jam. Makin panjang ride, makin kasar perkiraannya.
+          </p>
+        )}
         {out.sunAtStart && (
           <ul className="chips" data-testid="sun-at-start" aria-label={`Matahari di lokasi start, jam ${tz}`}>
             <li className="chip">Terbit {fmtClock(out.sunAtStart.sunriseMs, timeZone)}</li>

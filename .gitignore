@@ -9,6 +9,7 @@ coverage/
 .env.*
 test-results/
 playwright-report/
+.agents/
 
 # Private ride data (never commit)
 data/private/

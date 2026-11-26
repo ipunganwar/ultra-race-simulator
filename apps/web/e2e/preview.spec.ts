@@ -203,7 +203,7 @@ test("Atur sendiri speed (question 3): climb estimate prefilled but not sent, bo
   await expect(page.getByTestId("beginner-status")).toHaveText(statusBefore);
   expect(await storedApplied(page)).toEqual(storedBefore);
   // Page order: question 3's speed comes before question 4's sleep, even when both are invalid.
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
   await panel.getByLabel("Tidur per malam (jam)").fill("11");
   await apply.click({ force: true });
   await expect(why).toHaveText("Perbaiki speed datar dulu.");
@@ -237,7 +237,7 @@ test("Istirahat total: disabled without a route, converts to the stop rate with 
   const errors = watchErrors(page);
   await page.goto("/");
   const panel = page.getByTestId("beginner-panel");
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
   const total = panel.getByLabel("Istirahat total (jam)");
   await expect(total).toBeDisabled();
   await expect(page.getByTestId("beginner-rest-total")).toContainText("Buka rute dulu");
@@ -304,7 +304,7 @@ test("question 3 Atur sendiri: reveals speed fields in q3, prefilled from the la
   // Istirahat total is visible without any chip; question 4 "Atur sendiri" adds only the sleep hours field.
   await expect(panel.getByLabel("Istirahat total (jam)")).toBeVisible();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveCount(0);
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toBeVisible();
   await expect(page.getByTestId("beginner-manual")).not.toContainText("Istirahat total");
   await expect(flat).toHaveCount(0);
@@ -387,7 +387,7 @@ test("old saved prefs with flat speed + stop rate: q3 and q4 both on Atur sendir
   await expect(speedManualChip(page)).toBeChecked();
   await expect(panel.getByLabel("Speed datar saat masih segar (km/j)")).toHaveValue("27");
   await expect(panel.getByLabel("Speed di tanjakan (km/j)")).toHaveAttribute("data-dirty", "false");
-  await expect(page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true })).toBeChecked();
+  await expect(page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true })).toBeChecked();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveValue("2");
   // Picking a level again leaves Atur sendiri and hides the speed fields.
   await panel.getByRole("radio", { name: /^Santai/ }).check();
@@ -480,7 +480,7 @@ test("Istirahat total: visible without the sleep chip, restored from prefs witho
   await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
   await expect(total).toHaveAttribute("aria-describedby", new RegExp((await page.getByTestId("beginner-rest-route").getAttribute("id")) ?? "missing"));
   // Focus-first-invalid follows page order: tidur (q4 chip) before Istirahat total before berat badan.
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
   await panel.getByLabel("Tidur per malam (jam)").fill("11");
   await total.fill("100");
   await panel.getByLabel(/Berat badan/).fill("10");

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import {
   StrategySchema,
   defaultRoutePlan,
@@ -9,18 +9,14 @@ import {
   type PlannerSettings,
   type RoutePlan,
 } from "@urs/engine";
-
-/** Scenario spread shown in the hero — same defaults StrategySchema applies when planner omits them. */
-const SCENARIO_SPREAD = StrategySchema.parse({});
 import { ArrivalTable } from "./ArrivalTable";
 import { CheckpointResults } from "./CheckpointResults";
 import { RouteList } from "./RouteList";
 import { SettingsForm } from "./SettingsForm";
 import { BeginnerPanel, type BeginnerPreview } from "./BeginnerPanel";
-import { createLatestGuard } from "./latest";
 import { ResultSummary } from "./ResultSummary";
 import { getSim } from "./simClient";
-import type { RunOutput } from "./sim.worker";
+import { useSimulation } from "./hooks/useSimulation";
 import {
   addRoute,
   clearLastRoute,
@@ -38,11 +34,13 @@ import {
   saveUiPrefs,
   savePlan,
   takePendingPlan,
-  updateRouteMeta,
   type OpenRoute,
   type RouteMeta,
   type UiPrefs,
 } from "./storage";
+
+/** Scenario spread shown in the hero — same defaults StrategySchema applies when planner omits them. */
+const SCENARIO_SPREAD = StrategySchema.parse({});
 
 // MapLibre + uPlot are large; load them only once there is a result to show.
 const RouteMap = lazy(() => import("./RouteMap").then((m) => ({ default: m.RouteMap })));
@@ -75,14 +73,11 @@ export function App() {
   /** Plan edited while no route is open; becomes the plan of the next NEW route. */
   const [orphanPlan, setOrphanPlan] = useState<RoutePlan>(() => defaultRoutePlan());
   const [routes, setRoutes] = useState<RouteMeta[]>([]);
-  const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [ioError, setIoError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [out, setOut] = useState<RunOutput | null>(null);
   const [ui, setUi] = useState<UiPrefs>(loadUiPrefs);
-  // One worker path for both modes: newest request wins (see latest.ts), older results are dropped.
-  const runs = useRef(createLatestGuard());
   /** Pemula live preview: the preset applied to the current settings (last VALID one; shared settings untouched). */
   const [preview, setPreview] = useState<BeginnerPreview | null>(null);
   /** True while the Pemula inputs are invalid: the shown result is the last valid preview, not the current input. */
@@ -102,7 +97,10 @@ export function App() {
   }, []);
 
   /** Plan for a newly added route: leftover v1 plan, else what was typed before any route, else defaults. */
-  const planForNew = useCallback((): RoutePlan => takePendingPlan() ?? (planHasContent(orphanPlan) ? orphanPlan : defaultRoutePlan()), [orphanPlan]);
+  const planForNew = useCallback(
+    (): RoutePlan => takePendingPlan() ?? (planHasContent(orphanPlan) ? orphanPlan : defaultRoutePlan()),
+    [orphanPlan],
+  );
 
   // Startup: migrate v1 GPX if present, then reopen the last route.
   useEffect(() => {
@@ -148,70 +146,54 @@ export function App() {
   // Pemula shows the live preview; Lengkap (and Pemula before its first preview) shows the shared settings.
   const pemula = ui.mode === "pemula";
   const simSettings = pemula && preview ? preview.settings : settings;
+  const { out, outNoSleep, busy, simError, clearOutput } = useSimulation(route, simSettings, pemula, refreshRoutes);
+  const error = ioError ?? simError;
 
-  // Re-simulate (debounced) whenever the route or the settings to show change. Latest run wins.
-  useEffect(() => {
-    if (!route) return;
-    const id = runs.current.next();
-    const src = { id: route.meta.id, bytes: route.bytes };
-    setBusy(true);
-    const t = setTimeout(() => {
-      getSim()
-        .run(src, simSettings)
-        .then((res) => {
-          if (!runs.current.isLatest(id)) return;
-          setOut(res);
-          setError(null);
-          const km = Math.round(res.distanceM / 100) / 10;
-          if (route.meta.distanceKm !== km) {
-            void updateRouteMeta({ ...route.meta, distanceKm: km }).then(refreshRoutes);
-          }
-        })
-        .catch((err: unknown) => {
-          if (!runs.current.isLatest(id)) return;
-          setOut(null);
-          setError(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => {
-          if (runs.current.isLatest(id)) setBusy(false);
-        });
-    }, pemula ? 300 : 250);
-    return () => clearTimeout(t);
-  }, [route, simSettings, pemula, refreshRoutes]);
-
-  async function onRouteFile(e: ChangeEvent<HTMLInputElement>): Promise<void> {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  async function loadRouteFile(file: File): Promise<void> {
     if (file.size > MAX_FILE_BYTES) {
-      setError("File terlalu besar (maks 100 MB).");
+      setIoError("File terlalu besar (maks 100 MB).");
       return;
     }
     setReading(true);
-    setError(null);
+    setIoError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const added = await addRoute(file.name, bytes, planForNew);
-      setOut(null);
+      clearOutput();
       setRoute(added);
       setNotice(added.existed ? `"${added.meta.name}" sudah tersimpan; plan-nya dibuka lagi.` : null);
       if (!added.existed) setOrphanPlan(defaultRoutePlan());
       refreshRoutes();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setIoError(err instanceof Error ? err.message : String(err));
     } finally {
       setReading(false);
     }
   }
 
+  async function onRouteFile(e: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await loadRouteFile(file);
+  }
+
+  function onDropRoute(e: DragEvent<HTMLElement>): void {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) void loadRouteFile(file);
+  }
+
   async function onOpenRoute(id: string): Promise<void> {
     const opened = await openRoute(id);
     if (!opened) {
-      setError("Rute tidak ditemukan di penyimpanan browser.");
+      setIoError("Rute tidak ditemukan di penyimpanan browser.");
       refreshRoutes();
       return;
     }
-    setOut(null);
+    clearOutput();
+    setIoError(null);
     setNotice(null);
     setRoute(opened);
     refreshRoutes();
@@ -221,7 +203,7 @@ export function App() {
     await deleteRoute(id);
     if (route?.meta.id === id) {
       setRoute(null);
-      setOut(null);
+      clearOutput();
     }
     refreshRoutes();
   }
@@ -231,53 +213,48 @@ export function App() {
     e.target.value = "";
     if (!file) return;
     if (file.size > MAX_SETTINGS_BYTES) {
-      setError("File settings terlalu besar (maks 256 KB).");
+      setIoError("File settings terlalu besar (maks 256 KB).");
       return;
     }
     try {
       const next = importSettingsJson(await file.text());
       if (!window.confirm("Ganti semua settings sekarang dengan isi file ini?")) return;
       onValidChange(next);
-      setError(null);
+      setIoError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setIoError(err instanceof Error ? err.message : String(err));
     }
   }
 
   const tz = settings.timeZone;
   const startMissing = settings.startLocal === "";
   const warnings = out ? splitWarnings(out.warnings, startMissing) : { promoted: [], rest: [] };
-  // "dikalibrasi" / "perkiraan kasar" is the engine's meta.confidence of the previewed preset (Pemula only).
   const confidence = pemula && preview ? preview.confidence : null;
   const previewStatus: "computing" | "stale" | null = !pemula ? null : previewStale ? "stale" : busy ? "computing" : null;
-
-  const fileInput = (
-    <input
-      id="route-file"
-      data-testid="gpx-input"
-      type="file"
-      accept=".gpx,.fit,application/gpx+xml,application/vnd.ant.fit"
-      onChange={(e) => void onRouteFile(e)}
-      hidden
-    />
-  );
 
   const modeToggle = (
     <fieldset className="mode-toggle" data-testid="mode-toggle">
       <legend>Mode pengaturan</legend>
-      {(["pemula", "lengkap"] as const).map((m) => (
-        <label key={m}>
-          <input type="radio" name="ui-mode" value={m} checked={ui.mode === m} onChange={() => {
-              if (m === "lengkap") {
-                setPreview(null);
-                setPreviewStale(false);
-              }
-              setUi({ ...ui, mode: m });
-            }}
-          />
-          {m === "pemula" ? "Pemula" : "Lengkap"}
-        </label>
-      ))}
+      <div className="segmented">
+        {(["pemula", "lengkap"] as const).map((m) => (
+          <label key={m} className="segmented-item">
+            <input
+              type="radio"
+              name="ui-mode"
+              value={m}
+              checked={ui.mode === m}
+              onChange={() => {
+                if (m === "lengkap") {
+                  setPreview(null);
+                  setPreviewStale(false);
+                }
+                setUi({ ...ui, mode: m });
+              }}
+            />
+            {m === "pemula" ? "Pemula" : "Lengkap"}
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 
@@ -305,7 +282,7 @@ export function App() {
           waypointCheckpoints={out?.waypointCheckpoints ?? []}
           skippedWaypoints={out?.skippedWaypoints ?? []}
           advancedExtra={
-            <div className="row">
+            <div className="row export-row">
               <button type="button" onClick={() => downloadText("urs-settings.json", exportSettingsJson(settings))}>
                 Export settings (JSON)
               </button>
@@ -313,7 +290,9 @@ export function App() {
                 Import settings
                 <input data-testid="settings-import" type="file" accept="application/json,.json" onChange={(e) => void onImport(e)} hidden />
               </label>
-              <span className="hint">Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.</span>
+              <span className="hint">
+                Default yang ditandai "kalibrasi" diambil dari 3 ride kamu (217/581/499 km, tanpa power meter); 3 ride itu bukti yang masih lemah, jadi semuanya tetap bisa diubah. CdA/Crr pakai typical value. Kalibrasi ulang: `pnpm calibrate`.
+              </span>
             </div>
           }
         />
@@ -323,15 +302,47 @@ export function App() {
 
   return (
     <main>
-      <header>
-        <h1>Ultra Race Simulator</h1>
-        <p className="hint">Semua dihitung di browser kamu. File GPX/FIT tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
+      <header className="app-header">
+        <div className="brand">
+          <div className="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 17l5-7 4 4 5-8 4 11H3z" />
+            </svg>
+          </div>
+          <div>
+            <h1>Ultra Race Simulator</h1>
+            <p className="hint">Semua dihitung di browser kamu. File GPX/FIT tidak di-upload ke server; tile peta diambil dari OpenFreeMap.</p>
+          </div>
+        </div>
       </header>
 
-      {fileInput}
+      <input
+        id="route-file"
+        data-testid="gpx-input"
+        type="file"
+        accept=".gpx,.fit,application/gpx+xml,application/vnd.ant.fit"
+        onChange={(e) => void onRouteFile(e)}
+        hidden
+      />
 
       {!route && (
-        <section className="empty" data-testid="empty-state">
+        <section
+          className={dragging ? "empty dragging" : "empty"}
+          data-testid="empty-state"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDropRoute}
+        >
+          <div className="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
           <h2>Unggah rute untuk mulai</h2>
           <p>Pilih file GPX atau FIT dari rute event kamu. Estimasi finish dan rencana pacing dihitung di browser ini; file tidak dikirim ke server.</p>
           <label className="button primary" htmlFor="route-file">
@@ -341,14 +352,17 @@ export function App() {
       )}
 
       {route && (
-        <section className="row">
-          <span className="hint" data-testid="current-route">
-            Rute: {route.meta.name} ({route.meta.format.toUpperCase()}){" "}
+        <section className="route-bar">
+          <span className="route-bar-info" data-testid="current-route">
+            <span className="route-bar-label">Rute:</span>{" "}
+            <strong className="route-bar-name">{route.meta.name}</strong>{" "}
+            <span className="format-pill">({route.meta.format.toUpperCase()})</span>{" "}
             <button
               type="button"
+              className="btn-subtle"
               onClick={() => {
                 setRoute(null);
-                setOut(null);
+                clearOutput();
                 void clearLastRoute();
               }}
             >
@@ -360,11 +374,13 @@ export function App() {
           </label>
         </section>
       )}
+
       {notice && (
-        <p className="hint" data-testid="notice">
+        <p className="notice-banner" data-testid="notice">
           {notice}
         </p>
       )}
+
       <RouteList routes={routes} currentId={route?.meta.id ?? null} onOpen={(id) => void onOpenRoute(id)} onDelete={(id) => void onDeleteRoute(id)} />
 
       {route && startMissing && (
@@ -374,62 +390,61 @@ export function App() {
       )}
 
       {reading && (
-        <p aria-live="polite" data-testid="busy-reading">
+        <p className="status-pill" aria-live="polite" data-testid="busy-reading">
           Membaca file…
         </p>
       )}
       {busy && (
-        <p aria-live="polite" data-testid="busy-running">
+        <p className="status-pill" aria-live="polite" data-testid="busy-running">
           Menghitung…
         </p>
       )}
       {error && (
-        <p className="err" role="alert" data-testid="error">
+        <p className="err err-banner" role="alert" data-testid="error">
           {error}
         </p>
       )}
 
       {/* Always the same wrapper, so loading a route never remounts the settings (unapplied Pemula choices survive). */}
       <div className={["workspace", route && out ? "has-result" : "", pemula ? "pemula" : ""].filter(Boolean).join(" ")}>
-          {route && out && (
-            <div className="hasil-hero">
-              <ResultSummary
-                out={out}
-                routeName={route.meta.name}
-                startLocal={settings.startLocal}
-                timeZone={tz}
-                promoted={warnings.promoted}
-                scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
-                scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
-                confidence={confidence}
-                pemula={pemula}
-                previewStatus={previewStatus}
-              />
-            </div>
-          )}
-          <div className="settings-col">{settingsBlock}</div>
-          {route && out && (
-            <div className="hasil-rest">
-              {warnings.rest.length > 0 && (
-                <details>
-                  <summary>
-                    {warnings.rest.length} peringatan
-                  </summary>
-                  <ul>
-                    {warnings.rest.slice(0, 20).map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              <Suspense fallback={<p className="hint">Memuat peta &amp; grafik…</p>}>
-                <RouteMap track={out.track} />
-                <ElevationChart profile={out.profile} />
-              </Suspense>
-              <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
-              <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
-            </div>
-          )}
+        {route && out && (
+          <div className="hasil-hero">
+            <ResultSummary
+              out={out}
+              routeName={route.meta.name}
+              startLocal={settings.startLocal}
+              timeZone={tz}
+              promoted={warnings.promoted}
+              scenarioPowerPct={SCENARIO_SPREAD.scenarioPowerPct}
+              scenarioStopPct={SCENARIO_SPREAD.scenarioStopPct}
+              confidence={confidence}
+              pemula={pemula}
+              previewStatus={previewStatus}
+              noSleep={outNoSleep}
+            />
+          </div>
+        )}
+        <div className="settings-col">{settingsBlock}</div>
+        {route && out && (
+          <div className="hasil-rest">
+            {warnings.rest.length > 0 && (
+              <details className="card-details">
+                <summary>{warnings.rest.length} peringatan</summary>
+                <ul>
+                  {warnings.rest.slice(0, 20).map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <Suspense fallback={<p className="hint card-loading">Memuat peta &amp; grafik…</p>}>
+              <RouteMap track={out.track} />
+              <ElevationChart profile={out.profile} />
+            </Suspense>
+            <CheckpointResults checkpoints={out.checkpoints} startLocal={settings.startLocal} timeZone={tz} />
+            <ArrivalTable marks={out.marks} startLocal={settings.startLocal} timeZone={tz} />
+          </div>
+        )}
       </div>
     </main>
   );

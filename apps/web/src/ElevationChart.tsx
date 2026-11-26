@@ -14,6 +14,10 @@ export function ElevationChart({ profile }: Props) {
   useEffect(() => {
     const node = el.current;
     if (!node || profile.km.length < 2) return;
+    const isDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const axisStroke = isDark ? "#94a3b8" : "#475569";
+    const gridStroke = isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.08)";
+
     // Night shading: a filled band at the top of the elevation scale wherever the base scenario rides in the dark.
     const maxEle = Math.max(...profile.ele);
     const minEle = Math.min(...profile.ele);
@@ -24,15 +28,43 @@ export function ElevationChart({ profile }: Props) {
       scales: { x: { time: false }, m: {}, kmh: {}, w: {} },
       series: [
         { label: "km", value: (_u, v) => (v == null ? "-" : v.toFixed(1)) },
-        { label: "Elevasi (m)", scale: "m", stroke: "#6b7280", fill: "rgba(107,114,128,0.15)", width: 1, value: (_u, v) => (v == null ? "-" : v.toFixed(0)) },
-        { label: "Speed (km/h)", scale: "kmh", stroke: "#2563eb", width: 1, value: (_u, v) => (v == null ? "-" : v.toFixed(1)) },
-        { label: "Power (W)", scale: "w", stroke: "#d97706", width: 1, show: false, value: (_u, v) => (v == null ? "-" : v.toFixed(0)) },
-        { label: "Malam", scale: "m", stroke: "rgba(30,41,90,0)", fill: "rgba(30,41,90,0.18)", width: 0, points: { show: false }, value: (_u, v) => (v == null ? "" : "gelap") },
+        {
+          label: "Elevasi (m)",
+          scale: "m",
+          stroke: isDark ? "#94a3b8" : "#64748b",
+          fill: isDark ? "rgba(148,163,184,0.18)" : "rgba(100,116,139,0.15)",
+          width: 1.5,
+          value: (_u, v) => (v == null ? "-" : v.toFixed(0)),
+        },
+        {
+          label: "Speed (km/h)",
+          scale: "kmh",
+          stroke: isDark ? "#60a5fa" : "#2563eb",
+          width: 1.5,
+          value: (_u, v) => (v == null ? "-" : v.toFixed(1)),
+        },
+        {
+          label: "Power (W)",
+          scale: "w",
+          stroke: "#d97706",
+          width: 1.5,
+          show: false,
+          value: (_u, v) => (v == null ? "-" : v.toFixed(0)),
+        },
+        {
+          label: "Malam",
+          scale: "m",
+          stroke: "rgba(30,41,90,0)",
+          fill: isDark ? "rgba(99,102,241,0.22)" : "rgba(30,41,90,0.14)",
+          width: 0,
+          points: { show: false },
+          value: (_u, v) => (v == null ? "" : "gelap"),
+        },
       ],
       axes: [
-        { label: "km" },
-        { scale: "m", label: "m" },
-        { scale: "kmh", side: 1, label: "km/h", grid: { show: false } },
+        { label: "km", stroke: axisStroke, grid: { stroke: gridStroke } },
+        { scale: "m", label: "m", stroke: axisStroke, grid: { stroke: gridStroke } },
+        { scale: "kmh", side: 1, label: "km/h", stroke: axisStroke, grid: { show: false } },
       ],
     };
     const data: uPlot.AlignedData = [profile.km, profile.ele, profile.speedKmh, profile.powerW, nightBand];
@@ -46,5 +78,12 @@ export function ElevationChart({ profile }: Props) {
   }, [profile]);
 
   const nightPoints = profile.night.filter(Boolean).length;
-  return <div ref={el} className="chart" data-testid="elevation-chart" data-night-points={nightPoints} />;
+  return (
+    <section className="card chart-card">
+      <div className="card-head">
+        <h3>Profil elevasi &amp; kecepatan</h3>
+      </div>
+      <div ref={el} className="chart" data-testid="elevation-chart" data-night-points={nightPoints} />
+    </section>
+  );
 }

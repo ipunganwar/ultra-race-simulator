@@ -33,7 +33,7 @@ export function RouteMap({ track }: Props) {
     map.current = m;
     m.on("load", () => {
       m.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      m.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#2563eb", "line-width": 3 } });
+      m.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#2563eb", "line-width": 3.5 } });
       setLoaded(true);
     });
     return () => {
@@ -54,5 +54,12 @@ export function RouteMap({ track }: Props) {
   }, [track, loaded]);
 
   if (error) return <p className="err">{error}</p>;
-  return <div ref={el} className="map" data-testid="route-map" data-loaded={loaded ? "true" : "false"} />;
+  return (
+    <section className="card map-card">
+      <div className="card-head">
+        <h3>Peta rute</h3>
+      </div>
+      <div ref={el} className="map" data-testid="route-map" data-loaded={loaded ? "true" : "false"} />
+    </section>
+  );
 }

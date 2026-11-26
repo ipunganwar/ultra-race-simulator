@@ -21,8 +21,10 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
     .filter((r) => r.bad.length > 0);
 
   return (
-    <section>
-      <h3>Checkpoint</h3>
+    <section className="card">
+      <div className="card-head">
+        <h3>Checkpoint</h3>
+      </div>
       {risks.length > 0 && (
         <div className="warn" role="alert" data-testid="cutoff-warning">
           <strong>Cutoff berisiko</strong>
@@ -42,38 +44,40 @@ export function CheckpointResults({ checkpoints, startLocal, timeZone }: Props) 
           </ul>
         </div>
       )}
-      <table className="num" data-testid="checkpoint-results">
-        <thead>
-          <tr>
-            <th>Checkpoint</th>
-            <th>Km</th>
-            {SCENARIOS.map((s) => (
-              <th key={s}>Tiba {SCENARIO_LABELS[s]}</th>
-            ))}
-            <th>Cutoff</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {checkpoints.map((c) => (
-            <tr key={c.id}>
-              <td>{c.name}</td>
-              <td>{(c.distM / 1000).toFixed(1)}</td>
+      <div className="table-scroll">
+        <table className="num" data-testid="checkpoint-results">
+          <thead>
+            <tr>
+              <th>Checkpoint</th>
+              <th>Km</th>
               {SCENARIOS.map((s) => (
-                <td key={s} className={`st-${c.status[s]}`}>
-                  {when(c.arrivalS[s])}
-                </td>
+                <th key={s}>Tiba {SCENARIO_LABELS[s]}</th>
               ))}
-              <td>{c.cutoffElapsedS === undefined ? "-" : when(c.cutoffElapsedS)}</td>
-              <td>
-                {c.cutoffElapsedS === undefined
-                  ? "-"
-                  : SCENARIOS.map((s) => `${SCENARIO_LABELS[s]}:${STATUS_LABEL[c.status[s]]}`).join(" ")}
-              </td>
+              <th>Cutoff</th>
+              <th>Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {checkpoints.map((c) => (
+              <tr key={c.id}>
+                <td>{c.name}</td>
+                <td>{(c.distM / 1000).toFixed(1)}</td>
+                {SCENARIOS.map((s) => (
+                  <td key={s} className={`st-${c.status[s]}`}>
+                    {when(c.arrivalS[s])}
+                  </td>
+                ))}
+                <td>{c.cutoffElapsedS === undefined ? "-" : when(c.cutoffElapsedS)}</td>
+                <td>
+                  {c.cutoffElapsedS === undefined
+                    ? "-"
+                    : SCENARIOS.map((s) => `${SCENARIO_LABELS[s]}:${STATUS_LABEL[c.status[s]]}`).join(" ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="hint">Status per skenario ({SCENARIOS.map((s) => SCENARIO_LABELS[s]).join(" / ")}). "Tipis" = sisa waktu di bawah margin cutoff.</p>
     </section>
   );

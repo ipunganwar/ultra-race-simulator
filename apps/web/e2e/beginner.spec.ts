@@ -159,7 +159,10 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   // Tidur malam: "Sampai pagi" default (= no sleepHours) and stays calibrated for Sedang.
   await expect(sleep.locator("legend")).toHaveText("Tidur berapa jam tiap malam?");
   await expect(chip("Sampai pagi")).toBeChecked();
-  for (const label of ["1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri (opsional)"]) await expect(chip(label)).toBeVisible();
+  for (const label of ["1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri"]) await expect(chip(label)).toBeVisible();
+  // "Tanpa tidur" is the first chip in every rest style's row.
+  const chipLabels = () => sleep.locator(".chip-radio").allTextContents();
+  expect((await chipLabels()).map((s) => s.trim())).toEqual(["Tanpa tidur", "Sampai pagi", "1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri"]);
   await expect(page.getByTestId("beginner-confidence")).toHaveText("dikalibrasi");
   await expect(page.getByTestId("beginner-short-sleep")).toHaveCount(0);
 
@@ -168,6 +171,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   await expect(sleep.locator("legend")).toHaveText("Sekali tidur berapa jam?");
   await expect(chip("Sampai pagi")).toHaveCount(0);
   await expect(chip("3 jam")).toBeChecked();
+  expect((await chipLabels()).map((s) => s.trim())).toEqual(["Tanpa tidur", "1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri"]);
   const hint = page.getByTestId("beginner-short-sleep");
   await expect(hint).toHaveText("Tidur pendek bikin perkiraan cenderung terlalu cepat, siapin cadangan waktu.");
   await expect(sleep).toHaveAttribute("aria-describedby", (await hint.getAttribute("id")) ?? "missing");
@@ -178,6 +182,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   await rest("Berhenti sering").check();
   await expect(sleep.locator("legend")).toHaveText("Tidur berapa jam tiap malam?");
   await expect(chip("4,5 jam")).toBeChecked();
+  expect((await chipLabels()).map((s) => s.trim())).toEqual(["Tanpa tidur", "Sampai pagi", "1,5 jam", "3 jam", "4,5 jam", "6 jam", "Atur sendiri"]);
 
   // Sedang + Tidur malam + 1,5 jam: manual sleep → engine says "perkiraan kasar"; hint shows.
   await rest("Tidur malam").check();
@@ -189,7 +194,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
 
   // Atur sendiri from "Sampai pagi" (tidur malam): every field is optional (empty = preset). The sleep field stays
   // empty because "until morning" has no fixed length; no message on open.
-  await chip("Atur sendiri (opsional)").check();
+  await chip("Atur sendiri").check();
   const hours = panel.getByLabel("Tidur per malam (jam)");
   await expect(hours).toHaveValue("");
   await expect(page.getByTestId("beginner-sleep-hint")).toContainText("Kosong = ikut preset.");
@@ -200,9 +205,9 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   // From a chip, Atur sendiri keeps that chip's hours.
   await chip("3 jam").check();
   await hours.waitFor({ state: "detached" });
-  await chip("Atur sendiri (opsional)").check();
+  await chip("Atur sendiri").check();
   await expect(hours).toHaveValue("3");
-  await expect(hours).toHaveAttribute("min", "0.5");
+  await expect(hours).toHaveAttribute("min", "0"); // 0 = tanpa tidur (engine SLEEP_HOURS_MIN)
   await expect(hours).toHaveAttribute("max", "10");
   await expect(hours).toHaveAttribute("step", "0.5");
   await expect(page.getByTestId("beginner-confidence")).toHaveText("perkiraan kasar");
@@ -215,9 +220,9 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
   // Out of range / off-step: engine schema message, linked, Apply blocked with a visible reason (no crash).
   await hours.fill("2.25");
   const sleepErr = page.getByTestId("beginner-sleep-error");
-  await expect(sleepErr).toContainText("kelipatan 0,5 jam");
+  await expect(sleepErr).toHaveText("Tidur harus 0 (tanpa tidur) atau 0,5–10 jam, kelipatan 0,5.");
   await hours.fill("11");
-  await expect(sleepErr).toContainText("0,5 jam dan 10 jam");
+  await expect(sleepErr).toHaveText("Tidur harus 0 (tanpa tidur) atau 0,5–10 jam, kelipatan 0,5.");
   await expect(hours).toHaveAttribute("aria-invalid", "true");
   await expect(hours).toHaveAttribute("aria-describedby", new RegExp((await sleepErr.getAttribute("id")) ?? "missing"));
   await expect(apply).toHaveAttribute("aria-disabled", "true");
@@ -243,7 +248,7 @@ test("beginner sleep sub-choice: chips per rest style, gas-terus default, short-
 
   // Persisted: the manual value comes back after reload.
   await page.reload();
-  await expect(chip("Atur sendiri (opsional)")).toBeChecked();
+  await expect(chip("Atur sendiri")).toBeChecked();
   await expect(panel.getByLabel("Tidur per malam (jam)")).toHaveValue("2");
   await expect(page.getByTestId("result-confidence")).toHaveText("perkiraan kasar");
   expect(consoleErrors).toEqual([]);

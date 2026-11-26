@@ -45,7 +45,7 @@ test("zero-distance route (two identical GPX points): no crash, Istirahat total 
   await writeFile(file, gpx);
 
   await page.goto("/"); // Pemula
-  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri (opsional)", exact: true }).check();
+  await page.getByTestId("beginner-sleep").getByRole("radio", { name: "Atur sendiri", exact: true }).check();
   await page.getByTestId("gpx-input").setInputFiles(file);
 
   // Documented behaviour: the engine's simulation rejects a 0 m route ("Panjang route 0 m.") before the panel ever
